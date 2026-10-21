@@ -54,6 +54,14 @@ final class Permissions
 
     public const PAYOUT_ACCOUNT_REJECT_CHANGE = 'payout-account:reject-change';
 
+    public const WALLET_VIEW = 'wallet:view';
+
+    public const WALLET_FUND = 'wallet:fund';
+
+    public const WALLET_WITHDRAW = 'wallet:withdraw';
+
+    public const WALLET_MANAGE_WITHDRAWALS = 'wallet:manage-withdrawals';
+
     /**
      * @return list<string>
      */
@@ -76,6 +84,8 @@ final class Permissions
             ...self::memberSavings(),
             ...self::memberPayoutAccount(),
             ...self::payoutAccountManagement(),
+            ...self::memberWallet(),
+            self::WALLET_MANAGE_WITHDRAWALS,
         ];
     }
 
@@ -171,6 +181,15 @@ final class Permissions
             self::PAYOUT_ACCOUNT_VIEW_ANY,
             self::PAYOUT_ACCOUNT_APPROVE_CHANGE,
             self::PAYOUT_ACCOUNT_REJECT_CHANGE,
+        ];
+    }
+
+    public static function memberWallet(): array
+    {
+        return [
+            self::WALLET_VIEW,
+            self::WALLET_FUND,
+            self::WALLET_WITHDRAW,
         ];
     }
 }

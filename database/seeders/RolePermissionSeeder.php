@@ -26,6 +26,7 @@ class RolePermissionSeeder extends Seeder
                 ...Permissions::selfService(),
                 ...Permissions::memberSavings(),
                 ...Permissions::memberPayoutAccount(),
+                ...Permissions::memberWallet(),
                 Permissions::SAVINGS_SETTINGS_VIEW,
             ],
             Roles::SUPER_ADMIN => Permissions::all(),
@@ -37,12 +38,14 @@ class RolePermissionSeeder extends Seeder
                 Permissions::STAFF_VIEW_ANY,
                 Permissions::STAFF_CREATE,
                 Permissions::STAFF_ASSIGN_ROLE,
+                Permissions::WALLET_MANAGE_WITHDRAWALS,
             ],
             Roles::FINANCE => [
                 ...Permissions::memberReadOnly(),
                 ...Permissions::selfService(),
                 ...Permissions::savingsSettings(),
                 Permissions::PAYOUT_ACCOUNT_VIEW_ANY,
+                Permissions::WALLET_MANAGE_WITHDRAWALS,
             ],
             Roles::SUPPORT => [
                 ...Permissions::memberReadOnly(),

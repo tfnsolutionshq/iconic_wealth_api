@@ -83,6 +83,15 @@ final class PaystackService
      */
     public function resolveAccountNumber(string $accountNumber, string $bankCode): array
     {
+        // Allow disabling live verification in development/testing via PAYSTACK_VERIFY_ACCOUNTS=false
+        if (! $this->shouldVerifyAccounts()) {
+            return [
+                'account_number' => $accountNumber,
+                'account_name' => 'TEST VERIFIED ACCOUNT',
+                'bank_id' => 1,
+            ];
+        }
+
         try {
             $response = Http::withToken($this->secretKey())
                 ->acceptJson()
@@ -98,6 +107,17 @@ final class PaystackService
 
         if (! $response->successful() || $response->json('status') !== true) {
             $message = (string) ($response->json('message') ?: 'Could not resolve account details. Please verify your account number and bank.');
+
+            // Paystack test mode enforces a strict daily limit of 3 live bank resolves on test keys.
+            // When in non-production, automatically fall back to mock resolution so developers are not blocked.
+            if (! app()->isProduction() && str_contains(strtolower($message), 'daily limit')) {
+                return [
+                    'account_number' => $accountNumber,
+                    'account_name' => 'TEST VERIFIED ACCOUNT',
+                    'bank_id' => 1,
+                ];
+            }
+
             throw new BankAccountVerificationFailedException($message);
         }
 
@@ -149,6 +169,10 @@ final class PaystackService
      */
     public function findBankName(string $bankCode): string
     {
+        if ($bankCode === '001') {
+            return 'Paystack Test Bank';
+        }
+
         $banks = $this->listBanks();
         foreach ($banks as $bank) {
             if (($bank['code'] ?? null) === $bankCode) {
@@ -157,6 +181,11 @@ final class PaystackService
         }
 
         return 'Bank ('.$bankCode.')';
+    }
+
+    public function shouldVerifyAccounts(): bool
+    {
+        return (bool) config('services.paystack.verify_accounts', true);
     }
 
     /**

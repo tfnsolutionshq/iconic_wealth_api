@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use App\Http\Controllers\Api\V1\Admin\WalletWithdrawalController;
+use App\Http\Controllers\Api\V1\Activity\ActivityController;
 use App\Http\Controllers\Api\V1\Admin\MemberController;
 use App\Http\Controllers\Api\V1\Admin\PayoutAccountChangeRequestController as AdminPayoutAccountChangeRequestController;
 use App\Http\Controllers\Api\V1\Admin\SavingsSettingChangeRequestController;
@@ -13,6 +15,7 @@ use App\Http\Controllers\Api\V1\Payout\PayoutAccountController;
 use App\Http\Controllers\Api\V1\Profile\ProfileController;
 use App\Http\Controllers\Api\V1\Savings\SavingsAccountController;
 use App\Http\Controllers\Api\V1\Savings\SavingsSettingsController;
+use App\Http\Controllers\Api\V1\Wallet\WalletController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function (): void {
@@ -67,6 +70,18 @@ Route::prefix('v1')->group(function (): void {
                 ->name('savings.contributions.verify');
         });
 
+        Route::get('activity', [ActivityController::class, 'index'])->name('activity.index');
+
+        Route::prefix('wallet')->group(function (): void {
+            Route::get('/', [WalletController::class, 'index'])->name('wallet.index');
+            Route::post('fund', [WalletController::class, 'fund'])->name('wallet.fund');
+            Route::post('fund/{reference}/verify', [WalletController::class, 'verify'])
+                ->where('reference', '[A-Za-z0-9\-]+')
+                ->name('wallet.fund.verify');
+            Route::post('withdraw', [WalletController::class, 'withdraw'])->name('wallet.withdraw');
+            Route::get('transactions', [WalletController::class, 'transactions'])->name('wallet.transactions.index');
+        });
+
         Route::prefix('payout-account')->group(function (): void {
             Route::get('/', [PayoutAccountController::class, 'show'])->name('payout-account.show');
             Route::get('banks', [PayoutAccountController::class, 'banks'])->name('payout-account.banks');
@@ -84,6 +99,12 @@ Route::prefix('v1')->group(function (): void {
     Route::prefix('admin')
         ->middleware(['auth:sanctum', 'active', 'staff'])
         ->group(function (): void {
+            Route::prefix('wallet-withdrawals')->group(function (): void {
+                Route::get('/', [WalletWithdrawalController::class, 'index'])->name('admin.wallet-withdrawals.index');
+                Route::post('{withdrawal}/approve', [WalletWithdrawalController::class, 'approve'])->name('admin.wallet-withdrawals.approve');
+                Route::post('{withdrawal}/reject', [WalletWithdrawalController::class, 'reject'])->name('admin.wallet-withdrawals.reject');
+            });
+
             Route::get('members', [MemberController::class, 'index'])->name('admin.members.index');
             Route::get('members/{member}', [MemberController::class, 'show'])->name('admin.members.show');
             Route::post('members/{member}/approve', [MemberController::class, 'approve'])->name('admin.members.approve');

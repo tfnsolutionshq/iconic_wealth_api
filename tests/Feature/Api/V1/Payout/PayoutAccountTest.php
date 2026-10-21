@@ -142,6 +142,49 @@ class PayoutAccountTest extends TestCase
             ->assertJsonPath('errors.code.0', 'bank_account_verification_failed');
     }
 
+    public function test_resolve_account_gracefully_bypasses_paystack_test_mode_daily_limit_in_dev(): void
+    {
+        Http::fake([
+            'https://api.paystack.co/bank/resolve*' => Http::response([
+                'status' => false,
+                'message' => 'Test mode daily limit of 3 live bank resolves exceeded. Use test bank codes 001 or upgrade to live mode.',
+            ], 422),
+            'https://api.paystack.co/bank*' => Http::response([
+                'status' => true,
+                'data' => [
+                    ['name' => 'Guaranty Trust Bank', 'code' => '058', 'active' => true],
+                ],
+            ], 200),
+        ]);
+
+        $member = $this->member();
+
+        $this->authed($member)
+            ->postJson(self::BASE_URL.'/verify', [
+                'bank_code' => '058',
+                'account_number' => '0123456789',
+            ])
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('data.account_name', 'TEST VERIFIED ACCOUNT');
+    }
+
+    public function test_verification_can_be_disabled_via_config(): void
+    {
+        config(['services.paystack.verify_accounts' => false]);
+
+        $member = $this->member();
+
+        $this->authed($member)
+            ->postJson(self::BASE_URL.'/verify', [
+                'bank_code' => '058',
+                'account_number' => '0123456789',
+            ])
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('data.account_name', 'TEST VERIFIED ACCOUNT');
+    }
+
     public function test_resolve_account_requires_ten_digit_account_number(): void
     {
         $member = $this->member();

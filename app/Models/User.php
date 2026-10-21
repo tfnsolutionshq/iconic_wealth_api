@@ -137,6 +137,16 @@ class User extends Authenticatable
         return $this->hasMany(SavingsContribution::class, 'member_id');
     }
 
+    public function wallet(): HasOne
+    {
+        return $this->hasOne(Wallet::class, 'member_id');
+    }
+
+    public function walletTransactions(): HasMany
+    {
+        return $this->hasMany(WalletTransaction::class, 'member_id');
+    }
+
     public function payoutBankAccount(): HasOne
     {
         return $this->hasOne(PayoutBankAccount::class);

@@ -39,6 +39,7 @@ return [
         'public_key' => env('PAYSTACK_PUBLIC_KEY_ICONIC'),
         'secret_key' => env('PAYSTACK_SECRET_KEY_ICONIC'),
         'base_url' => env('PAYSTACK_BASE_URL', 'https://api.paystack.co'),
+        'verify_accounts' => env('PAYSTACK_VERIFY_ACCOUNTS', true),
     ],
 
 ];
