@@ -74,6 +74,23 @@ EVERY API endpoint (successes and errors) MUST return a unified JSON response ma
 - Permission naming format: `<domain>:<action>` (e.g., `savings:deposit`, `savings:view-own`, `admin:members:approve`, `reports:export`).
 - Authorization MUST be enforced via Form Request `authorize()` methods, middleware (`can:permission_name`), or explicit controller policy checks (`$this->authorize(...)`). Unprotected endpoints are strictly unacceptable.
 
+### Rule 4: Every Collection Endpoint Must Be Paginated, Filterable, and Searchable
+- **Every endpoint that returns a collection of records MUST be paginated.** Returning an unbounded list is strictly prohibited.
+- Pagination metadata MUST be returned under the response `meta` key and include: `current_page`, `per_page`, `last_page`, and `total`.
+- Every list endpoint MUST accept a validated `per_page` query parameter (`nullable`, `integer`, `min:1`, `max:100`), defaulting to a sane page size (e.g. `15`).
+- Every list endpoint MUST support **filtering** through validated query parameters that make sense for its domain (e.g. `status`, `from`, `to`).
+- Every list endpoint MUST support **keyword search** through a validated `search` query parameter (`nullable`, `string`, `max:100`) applied across the domain's meaningful columns.
+- All query parameters MUST be validated in a Form Request whose `authorize()` also enforces the relevant `<domain>:view-any` permission.
+
+### Rule 5: Super Administrator Holds Every Permission (Present and Future)
+- The `super-admin` role MUST be granted **every** permission — all that exist today and **every** capability added in the future (all `admin:*`, `staff:*`, `members:*`, `savings:*`, `reports:*`, etc.). No exceptions.
+- This is enforced globally via `Gate::before` in `App\Providers\AppServiceProvider`, which returns `true` for any user holding the `super-admin` role. As a result, checks performed through `can()`, Form Request `authorize()`, the `can:` middleware, or policies automatically pass for a super administrator — **no per-permission wiring is required when new actions are added**.
+- `App\Support\Permissions` and `RolePermissionSeeder` remain the source of truth for every other role. When a new capability is added, its permission MUST still be:
+  1. declared as a constant in `App\Support\Permissions`, and
+  2. returned from `Permissions::all()` so it is seeded.
+- Code that inspects permissions directly through Spatie (`$user->hasPermissionTo(...)`, `$user->getAllPermissions()`) bypasses `Gate::before`; therefore the `super-admin` role MUST also be seeded with `Permissions::all()` (already the case in `RolePermissionSeeder`) so those direct checks stay accurate.
+- Guardrail: assigning the `super-admin` role is itself restricted — only an existing super administrator may grant it (`CreateStaffAction`, `AssignStaffRoleAction`).
+
 ---
 
 ## 3. Architectural Pattern & Code Organization

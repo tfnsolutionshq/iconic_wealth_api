@@ -1,0 +1,55 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Actions\Payout;
+
+use App\DataTransferObjects\Payout\SetupPayoutBankAccountData;
+use App\Exceptions\PayoutAccountAlreadyExistsException;
+use App\Models\PayoutBankAccount;
+use App\Models\User;
+use App\Services\AuditLogger;
+use App\Services\PaystackService;
+use Illuminate\Support\Facades\DB;
+
+final class SetupPayoutBankAccountAction
+{
+    public function __construct(
+        private readonly PaystackService $paystack,
+        private readonly AuditLogger $auditLogger,
+    ) {
+    }
+
+    public function execute(User $member, SetupPayoutBankAccountData $data): PayoutBankAccount
+    {
+        if ($member->payoutBankAccount()->exists()) {
+            throw new PayoutAccountAlreadyExistsException();
+        }
+
+        // Verify with Paystack to resolve the official account name
+        $resolved = $this->paystack->resolveAccountNumber($data->accountNumber, $data->bankCode);
+        $bankName = $this->paystack->findBankName($data->bankCode);
+
+        return DB::transaction(function () use ($member, $data, $resolved, $bankName): PayoutBankAccount {
+            /** @var PayoutBankAccount $account */
+            $account = $member->payoutBankAccount()->create([
+                'bank_name' => $bankName,
+                'bank_code' => $data->bankCode,
+                'account_number' => $data->accountNumber,
+                'account_name' => (string) $resolved['account_name'],
+                'currency' => 'NGN',
+                'is_active' => true,
+                'verified_at' => now(),
+            ]);
+
+            $this->auditLogger->log($member, 'payout_account.setup', $account, [
+                'bank_name' => $account->bank_name,
+                'bank_code' => $account->bank_code,
+                'account_number' => $account->account_number,
+                'account_name' => $account->account_name,
+            ]);
+
+            return $account;
+        });
+    }
+}

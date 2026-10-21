@@ -1,27 +1,31 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Providers;
 
-use Illuminate\Auth\Notifications\ResetPassword;
+use App\Contracts\Payments\PaymentGateway;
+use App\Models\PersonalAccessToken;
+use App\Models\User;
+use App\Services\PaystackPaymentGateway;
+use App\Support\Roles;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\ServiceProvider;
+use Laravel\Sanctum\Sanctum;
 
 class AppServiceProvider extends ServiceProvider
 {
-    /**
-     * Register any application services.
-     */
     public function register(): void
     {
-        //
+        $this->app->bind(PaymentGateway::class, PaystackPaymentGateway::class);
     }
 
-    /**
-     * Bootstrap any application services.
-     */
     public function boot(): void
     {
-        ResetPassword::createUrlUsing(function (object $notifiable, string $token) {
-            return config('app.frontend_url')."/password-reset/$token?email={$notifiable->getEmailForPasswordReset()}";
+        Sanctum::usePersonalAccessTokenModel(PersonalAccessToken::class);
+
+        Gate::before(function (User $user, string $ability): ?bool {
+            return $user->hasRole(Roles::SUPER_ADMIN) ? true : null;
         });
     }
 }

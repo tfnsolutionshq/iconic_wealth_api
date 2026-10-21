@@ -1,0 +1,176 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Support;
+
+final class Permissions
+{
+    public const MEMBERS_VIEW_ANY = 'members:view-any';
+
+    public const MEMBERS_VIEW = 'members:view';
+
+    public const MEMBERS_APPROVE = 'members:approve';
+
+    public const MEMBERS_REJECT = 'members:reject';
+
+    public const MEMBERS_SUSPEND = 'members:suspend';
+
+    public const STAFF_VIEW_ANY = 'staff:view-any';
+
+    public const STAFF_CREATE = 'staff:create';
+
+    public const STAFF_ASSIGN_ROLE = 'staff:assign-role';
+
+    public const PROFILE_UPDATE = 'profile:update';
+
+    public const PROFILE_CHANGE_PASSWORD = 'profile:change-password';
+
+    public const SAVINGS_SETTINGS_VIEW = 'savings-settings:view';
+
+    public const SAVINGS_SETTINGS_REQUEST_CHANGE = 'savings-settings:request-change';
+
+    public const SAVINGS_SETTINGS_APPROVE = 'savings-settings:approve';
+
+    public const SAVINGS_VIEW_OWN = 'savings:view-own';
+
+    public const SAVINGS_SET_TARGET = 'savings:set-target';
+
+    public const SAVINGS_LOCK_MONTH = 'savings:lock-month';
+
+    public const SAVINGS_CONTRIBUTE = 'savings:contribute';
+
+    public const PAYOUT_ACCOUNT_VIEW_OWN = 'payout-account:view-own';
+
+    public const PAYOUT_ACCOUNT_SETUP = 'payout-account:setup';
+
+    public const PAYOUT_ACCOUNT_REQUEST_CHANGE = 'payout-account:request-change';
+
+    public const PAYOUT_ACCOUNT_VERIFY = 'payout-account:verify';
+
+    public const PAYOUT_ACCOUNT_VIEW_ANY = 'payout-account:view-any';
+
+    public const PAYOUT_ACCOUNT_APPROVE_CHANGE = 'payout-account:approve-change';
+
+    public const PAYOUT_ACCOUNT_REJECT_CHANGE = 'payout-account:reject-change';
+
+    /**
+     * @return list<string>
+     */
+    public static function all(): array
+    {
+        return [
+            self::MEMBERS_VIEW_ANY,
+            self::MEMBERS_VIEW,
+            self::MEMBERS_APPROVE,
+            self::MEMBERS_REJECT,
+            self::MEMBERS_SUSPEND,
+            self::STAFF_VIEW_ANY,
+            self::STAFF_CREATE,
+            self::STAFF_ASSIGN_ROLE,
+            self::PROFILE_UPDATE,
+            self::PROFILE_CHANGE_PASSWORD,
+            self::SAVINGS_SETTINGS_VIEW,
+            self::SAVINGS_SETTINGS_REQUEST_CHANGE,
+            self::SAVINGS_SETTINGS_APPROVE,
+            ...self::memberSavings(),
+            ...self::memberPayoutAccount(),
+            ...self::payoutAccountManagement(),
+        ];
+    }
+
+    /**
+     * Permissions every authenticated account holds over its own record.
+     *
+     * @return list<string>
+     */
+    public static function selfService(): array
+    {
+        return [
+            self::PROFILE_UPDATE,
+            self::PROFILE_CHANGE_PASSWORD,
+        ];
+    }
+
+    /**
+     * @return list<string>
+     */
+    public static function memberManagement(): array
+    {
+        return [
+            self::MEMBERS_VIEW_ANY,
+            self::MEMBERS_VIEW,
+            self::MEMBERS_APPROVE,
+            self::MEMBERS_REJECT,
+            self::MEMBERS_SUSPEND,
+        ];
+    }
+
+    /**
+     * @return list<string>
+     */
+    public static function memberReadOnly(): array
+    {
+        return [
+            self::MEMBERS_VIEW_ANY,
+            self::MEMBERS_VIEW,
+        ];
+    }
+
+    /**
+     * Savings capabilities a member holds over their own savings months.
+     *
+     * @return list<string>
+     */
+    public static function memberSavings(): array
+    {
+        return [
+            self::SAVINGS_VIEW_OWN,
+            self::SAVINGS_SET_TARGET,
+            self::SAVINGS_LOCK_MONTH,
+            self::SAVINGS_CONTRIBUTE,
+        ];
+    }
+
+    /**
+     * Savings settings capabilities held by every staff role.
+     *
+     * @return list<string>
+     */
+    public static function savingsSettings(): array
+    {
+        return [
+            self::SAVINGS_SETTINGS_VIEW,
+            self::SAVINGS_SETTINGS_REQUEST_CHANGE,
+        ];
+    }
+
+    /**
+     * Payout account capabilities a member holds over their own bank account.
+     *
+     * @return list<string>
+     */
+    public static function memberPayoutAccount(): array
+    {
+        return [
+            self::PAYOUT_ACCOUNT_VIEW_OWN,
+            self::PAYOUT_ACCOUNT_SETUP,
+            self::PAYOUT_ACCOUNT_REQUEST_CHANGE,
+            self::PAYOUT_ACCOUNT_VERIFY,
+        ];
+    }
+
+    /**
+     * Payout account management capabilities for administrators and finance.
+     *
+     * @return list<string>
+     */
+    public static function payoutAccountManagement(): array
+    {
+        return [
+            self::PAYOUT_ACCOUNT_VIEW_ANY,
+            self::PAYOUT_ACCOUNT_APPROVE_CHANGE,
+            self::PAYOUT_ACCOUNT_REJECT_CHANGE,
+        ];
+    }
+}

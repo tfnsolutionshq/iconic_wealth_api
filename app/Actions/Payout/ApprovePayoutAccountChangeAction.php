@@ -1,0 +1,65 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Actions\Payout;
+
+use App\Enums\PayoutAccountChangeStatus;
+use App\Exceptions\InvalidPayoutAccountChangeRequestStatusException;
+use App\Models\PayoutBankAccount;
+use App\Models\PayoutBankAccountChangeRequest;
+use App\Models\User;
+use App\Services\AuditLogger;
+use Illuminate\Support\Facades\DB;
+
+final class ApprovePayoutAccountChangeAction
+{
+    public function __construct(
+        private readonly AuditLogger $auditLogger,
+    ) {
+    }
+
+    public function execute(User $admin, PayoutBankAccountChangeRequest $changeRequest): PayoutBankAccountChangeRequest
+    {
+        if (! $changeRequest->isPending()) {
+            throw new InvalidPayoutAccountChangeRequestStatusException($changeRequest->status->value);
+        }
+
+        return DB::transaction(function () use ($admin, $changeRequest): PayoutBankAccountChangeRequest {
+            // Update or create the member's active payout bank account
+            /** @var User $member */
+            $member = $changeRequest->user;
+
+            /** @var PayoutBankAccount $account */
+            $account = $member->payoutBankAccount()->firstOrNew();
+            $account->fill([
+                'bank_name' => $changeRequest->new_bank_name,
+                'bank_code' => $changeRequest->new_bank_code,
+                'account_number' => $changeRequest->new_account_number,
+                'account_name' => $changeRequest->new_account_name,
+                'currency' => 'NGN',
+                'is_active' => true,
+                'verified_at' => now(),
+            ]);
+            $account->save();
+
+            // Mark change request approved
+            $changeRequest->forceFill([
+                'status' => PayoutAccountChangeStatus::APPROVED,
+                'reviewed_by_id' => $admin->id,
+                'reviewed_at' => now(),
+                'payout_bank_account_id' => $account->id,
+            ])->save();
+
+            $this->auditLogger->log($admin, 'payout_account.change_approved', $changeRequest, [
+                'member_id' => $member->id,
+                'change_request_id' => $changeRequest->id,
+                'updated_bank_code' => $changeRequest->new_bank_code,
+                'updated_account_number' => $changeRequest->new_account_number,
+                'updated_account_name' => $changeRequest->new_account_name,
+            ]);
+
+            return $changeRequest;
+        });
+    }
+}

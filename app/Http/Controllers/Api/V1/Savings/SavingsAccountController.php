@@ -1,0 +1,378 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Http\Controllers\Api\V1\Savings;
+
+use App\Actions\Savings\LockSavingsMonthAction;
+use App\Actions\Savings\RecordSavingsContributionAction;
+use App\Actions\Savings\SetSavingsTargetAction;
+use App\Actions\Savings\VerifySavingsContributionAction;
+use App\Enums\SavingsContributionStatus;
+use App\Enums\SavingsMonthStatus;
+use App\Http\Controllers\Controller;
+use App\Http\Requests\Savings\ListSavingsContributionsRequest;
+use App\Http\Requests\Savings\ListSavingsMonthsRequest;
+use App\Http\Requests\Savings\LockSavingsMonthRequest;
+use App\Http\Requests\Savings\RecordSavingsContributionRequest;
+use App\Http\Requests\Savings\SetSavingsTargetRequest;
+use App\Http\Requests\Savings\VerifySavingsContributionRequest;
+use App\Http\Requests\Savings\ViewSavingsSummaryRequest;
+use App\Http\Resources\SavingsContributionResource;
+use App\Http\Resources\SavingsMonthResource;
+use App\Models\SavingsContribution;
+use App\Models\SavingsMonth;
+use App\Models\User;
+use App\Services\SavingsPeriodResolver;
+use App\Services\SavingsSettings;
+use App\Support\SavingsCycle;
+use App\Traits\ApiResponse;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\JsonResponse;
+use Symfony\Component\HttpFoundation\Response;
+
+class SavingsAccountController extends Controller
+{
+    use ApiResponse;
+
+    public function index(
+        ViewSavingsSummaryRequest $request,
+        SavingsPeriodResolver $periods,
+        SavingsSettings $settings
+    ): JsonResponse {
+        /** @var User $member */
+        $member = $request->user();
+
+        $activeMonth = $periods->activeMonth($member);
+
+        return $this->successResponse(
+            data: [
+                'active_month' => $activeMonth === null
+                    ? null
+                    : (new SavingsMonthResource($activeMonth))->resolve(),
+                'next_period' => $this->nextPeriod($member, $activeMonth, $periods),
+                'summary' => $this->summary($member),
+                'settings' => [
+                    'minimum_per_payment' => $settings->minimumPerPayment(),
+                    'platform_charge_per_payment' => $settings->platformChargePerPayment(),
+                ],
+            ],
+            message: 'Savings account retrieved successfully.'
+        );
+    }
+
+    public function months(ListSavingsMonthsRequest $request): JsonResponse
+    {
+        /** @var User $member */
+        $member = $request->user();
+        $year = (int) $request->validated('year');
+
+        // The member's first savings month determines when they started
+        $firstMonth = $member->savingsMonths()
+            ->orderBy('year')
+            ->orderBy('month')
+            ->value('month');
+
+        // Load all real rows for the requested year
+        $rows = $member->savingsMonths()
+            ->withCount('contributions')
+            ->withSum(
+                ['contributions as confirmed_total' => fn (Builder $query): Builder => $query->where(
+                    'status',
+                    SavingsContributionStatus::CONFIRMED->value
+                )],
+                'net_amount'
+            )
+            ->where('year', $year)
+            ->get()
+            ->keyBy('month');
+
+        $calendar = [];
+
+        for ($m = SavingsCycle::FIRST_MONTH; $m <= SavingsCycle::LAST_MONTH; $m++) {
+            if ($rows->has($m)) {
+                $calendar[] = (new SavingsMonthResource($rows->get($m)))->resolve();
+                continue;
+            }
+
+            // Before the member's first month — not started
+            if ($firstMonth !== null && $m < $firstMonth) {
+                $calendar[] = [
+                    'id' => null,
+                    'year' => $year,
+                    'month' => $m,
+                    'period' => SavingsCycle::periodKey($year, $m),
+                    'month_name' => SavingsCycle::monthName($m),
+                    'status' => SavingsMonthStatus::NOT_STARTED->value,
+                    'status_label' => SavingsMonthStatus::NOT_STARTED->label(),
+                    'target_amount' => null,
+                    'saved_amount' => '0.00',
+                    'remaining_amount' => '0.00',
+                    'progress_percentage' => null,
+                    'target_met' => false,
+                    'contributions_count' => 0,
+                    'close_note' => null,
+                    'deadline' => SavingsCycle::deadline($year, $m)->toIso8601String(),
+                ];
+                continue;
+            }
+
+            // After member started but no row yet — upcoming or missed (will be handled by auto-close job)
+            $deadline = SavingsCycle::deadline($year, $m);
+            $isPast = $deadline->isPast();
+
+            $calendar[] = [
+                'id' => null,
+                'year' => $year,
+                'month' => $m,
+                'period' => SavingsCycle::periodKey($year, $m),
+                'month_name' => SavingsCycle::monthName($m),
+                'status' => $isPast
+                    ? SavingsMonthStatus::DEFAULTED->value
+                    : SavingsMonthStatus::UPCOMING->value,
+                'status_label' => $isPast
+                    ? SavingsMonthStatus::DEFAULTED->label()
+                    : SavingsMonthStatus::UPCOMING->label(),
+                'target_amount' => null,
+                'saved_amount' => '0.00',
+                'remaining_amount' => '0.00',
+                'progress_percentage' => null,
+                'target_met' => false,
+                'contributions_count' => 0,
+                'close_note' => 'Closed automatically after '.$deadline->format('D j M'),
+                'deadline' => $deadline->toIso8601String(),
+            ];
+        }
+
+        return $this->successResponse(
+            data: $calendar,
+            message: 'Savings months retrieved successfully.',
+        );
+    }
+
+    public function contributions(ListSavingsContributionsRequest $request): JsonResponse
+    {
+        /** @var User $member */
+        $member = $request->user();
+        $validated = $request->validated();
+
+        $contributions = $member->savingsContributions()
+            ->with('savingsMonth')
+            ->when(
+                isset($validated['status']),
+                fn (Builder $query): Builder => $query->where('status', $validated['status'])
+            )
+            ->when(
+                isset($validated['from']),
+                fn (Builder $query): Builder => $query->whereDate('created_at', '>=', $validated['from'])
+            )
+            ->when(
+                isset($validated['to']),
+                fn (Builder $query): Builder => $query->whereDate('created_at', '<=', $validated['to'])
+            )
+            ->when(
+                isset($validated['search']),
+                function (Builder $query) use ($validated): Builder {
+                    $like = '%'.trim((string) $validated['search']).'%';
+
+                    return $query->where(function (Builder $query) use ($like): void {
+                        $query->where('reference', 'like', $like)
+                            ->orWhere('gateway_reference', 'like', $like)
+                            ->orWhere('channel', 'like', $like);
+                    });
+                }
+            )
+            ->latest()
+            ->paginate((int) ($validated['per_page'] ?? 15));
+
+        return $this->successResponse(
+            data: SavingsContributionResource::collection($contributions->items())->resolve(),
+            message: 'Savings contributions retrieved successfully.',
+            meta: $this->paginationMeta($contributions),
+        );
+    }
+
+    public function setTarget(SetSavingsTargetRequest $request, SetSavingsTargetAction $action): JsonResponse
+    {
+        /** @var User $member */
+        $member = $request->user();
+
+        $month = $action->execute($member, (string) $request->validated('target_amount'));
+
+        return $this->successResponse(
+            data: new SavingsMonthResource($month),
+            message: 'Savings target set successfully.'
+        );
+    }
+
+    public function lock(
+        LockSavingsMonthRequest $request,
+        SavingsMonth $savingsMonth,
+        LockSavingsMonthAction $action
+    ): JsonResponse {
+        /** @var User $member */
+        $member = $request->user();
+
+        $month = $action->execute($member, $savingsMonth);
+
+        return $this->successResponse(
+            data: new SavingsMonthResource($month),
+            message: 'Savings month locked successfully. You can now set a target for the next month.'
+        );
+    }
+
+    public function contribute(
+        RecordSavingsContributionRequest $request,
+        RecordSavingsContributionAction $action
+    ): JsonResponse {
+        /** @var User $member */
+        $member = $request->user();
+
+        $result = $action->execute(
+            $member,
+            (string) $request->validated('amount'),
+            $request->validated('channel'),
+        );
+
+        $contribution = $result->contribution;
+        $month = $contribution->savingsMonth;
+        $payment = $result->payment;
+
+        if ($payment === null) {
+            return $this->successResponse(
+                data: $this->contributionPayload($contribution),
+                message: $month !== null && $month->targetMet()
+                    ? 'Payment recorded. Your savings target for this month has been met.'
+                    : 'Savings payment recorded successfully.',
+                code: Response::HTTP_CREATED,
+            );
+        }
+
+        return $this->successResponse(
+            data: $this->contributionPayload($contribution) + [
+                'payment' => [
+                    'gateway' => $contribution->channel,
+                    'reference' => $contribution->reference,
+                    'authorization_url' => $payment->redirectUrl,
+                    'access_code' => $payment->accessCode,
+                    'status' => SavingsContributionStatus::PENDING->value,
+                ],
+            ],
+            message: 'Savings payment initialized. Complete the payment on Paystack to confirm your contribution.',
+            code: Response::HTTP_CREATED,
+        );
+    }
+
+    public function verify(
+        VerifySavingsContributionRequest $request,
+        string $reference,
+        VerifySavingsContributionAction $action
+    ): JsonResponse {
+        /** @var User $member */
+        $member = $request->user();
+
+        $contribution = $action->execute($member, $reference);
+
+        return $this->successResponse(
+            data: $this->contributionPayload($contribution),
+            message: match ($contribution->status) {
+                SavingsContributionStatus::CONFIRMED => 'Payment confirmed. Your savings has been credited.',
+                SavingsContributionStatus::FAILED => 'The payment was not successful.',
+                default => 'The payment is still awaiting confirmation from Paystack.',
+            },
+        );
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function contributionPayload(SavingsContribution $contribution): array
+    {
+        $month = $contribution->savingsMonth;
+
+        return [
+            'contribution' => (new SavingsContributionResource($contribution))->resolve(),
+            'savings_month' => $month === null ? null : (new SavingsMonthResource($month))->resolve(),
+            'target_met' => $month?->targetMet() ?? false,
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function nextPeriod(User $member, ?SavingsMonth $activeMonth, SavingsPeriodResolver $periods): ?array
+    {
+        if ($activeMonth !== null) {
+            return null;
+        }
+
+        [$year, $month] = $periods->startPeriod($member);
+
+        return [
+            'year' => $year,
+            'month' => $month,
+            'period' => SavingsCycle::periodKey($year, $month),
+            'month_name' => SavingsCycle::monthName($month),
+            'deadline' => SavingsCycle::deadline($year, $month)->toIso8601String(),
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function summary(User $member): array
+    {
+        $totalSaved = bcadd(
+            (string) $member->savingsContributions()
+                ->where('status', SavingsContributionStatus::CONFIRMED->value)
+                ->sum('net_amount'),
+            '0',
+            2
+        );
+
+        $months = $member->savingsMonths()
+            ->whereIn('status', [
+                SavingsMonthStatus::LOCKED->value,
+                SavingsMonthStatus::DEFAULTED->value,
+            ])
+            ->orderBy('year')
+            ->orderBy('month')
+            ->get(['status', 'year', 'month']);
+
+        $closedCount = $months->count();
+        $targetMetCount = $months->where('status', SavingsMonthStatus::LOCKED)->count();
+
+        // Calculate current streak: consecutive LOCKED months from the most recent backwards
+        $streak = 0;
+        foreach ($months->reverse() as $m) {
+            if ($m->status === SavingsMonthStatus::LOCKED) {
+                $streak++;
+            } else {
+                break;
+            }
+        }
+
+        return [
+            'total_saved' => $totalSaved,
+            'total_months' => $closedCount,
+            'months_target_met' => $targetMetCount,
+            'defaulted_months' => $closedCount - $targetMetCount,
+            'streak' => $streak,
+        ];
+    }
+
+    /**
+     * @param  LengthAwarePaginator<int, mixed>  $paginator
+     * @return array<string, int>
+     */
+    private function paginationMeta(LengthAwarePaginator $paginator): array
+    {
+        return [
+            'current_page' => $paginator->currentPage(),
+            'per_page' => $paginator->perPage(),
+            'last_page' => $paginator->lastPage(),
+            'total' => $paginator->total(),
+        ];
+    }
+}
