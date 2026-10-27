@@ -1,0 +1,84 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Models;
+
+use App\Enums\InterestConfigStatus;
+use Illuminate\Database\Eloquent\Concerns\HasUuids;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+
+class InterestConfig extends Model
+{
+    use HasUuids;
+
+    protected $fillable = [
+        'year',
+        'savings_start',
+        'savings_end',
+        'contribution_close',
+        'rate',
+        'rounding',
+        'applies_to',
+        'proportional_basis',
+        'status',
+        'note',
+        'created_by_id',
+        'submitted_by_id',
+        'reviewed_by_id',
+        'submitted_at',
+        'reviewed_at',
+        'calculation_run_at',
+    ];
+
+    protected function casts(): array
+    {
+        return [
+            'year'                 => 'integer',
+            'savings_start'        => 'date',
+            'savings_end'          => 'date',
+            'contribution_close'   => 'date',
+            'rate'                 => 'decimal:2',
+            'proportional_basis'   => 'boolean',
+            'status'               => InterestConfigStatus::class,
+            'submitted_at'         => 'datetime',
+            'reviewed_at'          => 'datetime',
+            'calculation_run_at'   => 'datetime',
+        ];
+    }
+
+    public function createdBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'created_by_id');
+    }
+
+    public function submittedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'submitted_by_id');
+    }
+
+    public function reviewedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'reviewed_by_id');
+    }
+
+    public function entries(): HasMany
+    {
+        return $this->hasMany(InterestEntry::class);
+    }
+
+    public function payouts(): HasMany
+    {
+        return $this->hasMany(InterestPayout::class);
+    }
+
+    public function isEditable(): bool
+    {
+        return in_array($this->status, [
+            InterestConfigStatus::DRAFT,
+            InterestConfigStatus::REJECTED,
+        ], true);
+    }
+}

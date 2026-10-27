@@ -62,6 +62,18 @@ final class Permissions
 
     public const WALLET_MANAGE_WITHDRAWALS = 'wallet:manage-withdrawals';
 
+    public const SAVINGS_VIEW_ANY = 'savings:view-any';
+
+    public const TRANSACTIONS_VIEW_ANY = 'transactions:view-any';
+
+    public const ROLES_MANAGE_PERMISSIONS = 'roles:manage-permissions';
+
+    public const INTEREST_CONFIGURE = 'interest:configure';
+
+    public const INTEREST_APPROVE = 'interest:approve';
+
+    public const INTEREST_DISBURSE = 'interest:disburse';
+
     /**
      * @return list<string>
      */
@@ -86,6 +98,12 @@ final class Permissions
             ...self::payoutAccountManagement(),
             ...self::memberWallet(),
             self::WALLET_MANAGE_WITHDRAWALS,
+            self::SAVINGS_VIEW_ANY,
+            self::TRANSACTIONS_VIEW_ANY,
+            self::ROLES_MANAGE_PERMISSIONS,
+            self::INTEREST_CONFIGURE,
+            self::INTEREST_APPROVE,
+            self::INTEREST_DISBURSE,
         ];
     }
 
@@ -190,6 +208,29 @@ final class Permissions
             self::WALLET_VIEW,
             self::WALLET_FUND,
             self::WALLET_WITHDRAW,
+        ];
+    }
+
+    /**
+     * @return list<string>
+     */
+    public static function savingsAndTransactionReporting(): array
+    {
+        return [
+            self::SAVINGS_VIEW_ANY,
+            self::TRANSACTIONS_VIEW_ANY,
+        ];
+    }
+
+    /**
+     * @return list<string>
+     */
+    public static function interestManagement(): array
+    {
+        return [
+            self::INTEREST_CONFIGURE,
+            self::INTEREST_APPROVE,
+            self::INTEREST_DISBURSE,
         ];
     }
 }

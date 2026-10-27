@@ -45,6 +45,7 @@ class SavingsAccountController extends Controller
         $member = $request->user();
 
         $activeMonth = $periods->activeMonth($member);
+        $year = (int) now()->format('Y');
 
         return $this->successResponse(
             data: [
@@ -52,7 +53,8 @@ class SavingsAccountController extends Controller
                     ? null
                     : (new SavingsMonthResource($activeMonth))->resolve(),
                 'next_period' => $this->nextPeriod($member, $activeMonth, $periods),
-                'summary' => $this->summary($member),
+                'summary' => $this->summary($member, $year),
+                'payout_journey' => $this->payoutJourney($member, $year, $settings),
                 'settings' => [
                     'minimum_per_payment' => $settings->minimumPerPayment(),
                     'platform_charge_per_payment' => $settings->platformChargePerPayment(),
@@ -321,8 +323,17 @@ class SavingsAccountController extends Controller
     /**
      * @return array<string, mixed>
      */
-    private function summary(User $member): array
+    private function summary(User $member, int $year): array
     {
+        $savedThisYear = bcadd(
+            (string) $member->savingsContributions()
+                ->where('status', SavingsContributionStatus::CONFIRMED->value)
+                ->whereHas('savingsMonth', fn (Builder $q) => $q->where('year', $year))
+                ->sum('net_amount'),
+            '0',
+            2
+        );
+
         $totalSaved = bcadd(
             (string) $member->savingsContributions()
                 ->where('status', SavingsContributionStatus::CONFIRMED->value)
@@ -343,7 +354,6 @@ class SavingsAccountController extends Controller
         $closedCount = $months->count();
         $targetMetCount = $months->where('status', SavingsMonthStatus::LOCKED)->count();
 
-        // Calculate current streak: consecutive LOCKED months from the most recent backwards
         $streak = 0;
         foreach ($months->reverse() as $m) {
             if ($m->status === SavingsMonthStatus::LOCKED) {
@@ -354,11 +364,63 @@ class SavingsAccountController extends Controller
         }
 
         return [
+            'year' => $year,
+            'saved_this_year' => $savedThisYear,
             'total_saved' => $totalSaved,
             'total_months' => $closedCount,
             'months_target_met' => $targetMetCount,
             'defaulted_months' => $closedCount - $targetMetCount,
             'streak' => $streak,
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function payoutJourney(User $member, int $year, SavingsSettings $settings): array
+    {
+        $firstMonth = SavingsCycle::monthName(SavingsCycle::FIRST_MONTH);
+        $lastMonth = SavingsCycle::monthName(SavingsCycle::LAST_MONTH);
+        $activeMonthName = SavingsCycle::monthName((int) now()->format('n'));
+        $payoutDate = $settings->value(\App\Enums\SavingsRule::PAYOUT_DATE);
+
+        // Step 1 is active as soon as the member has savings this year
+        $hasSavings = $member->savingsMonths()->where('year', $year)->exists();
+
+        return [
+            'year' => $year,
+            'payout_date' => $payoutDate,
+            'steps' => [
+                [
+                    'step' => 1,
+                    'title' => 'Saving year',
+                    'description' => "{$firstMonth}–{$lastMonth} · {$activeMonthName} open",
+                    'completed' => $hasSavings,
+                    'active' => true,
+                ],
+                [
+                    'step' => 2,
+                    'title' => 'Interest calculated',
+                    'description' => 'After '.SavingsCycle::monthName(SavingsCycle::LAST_MONTH).' closes on '
+                        .SavingsCycle::deadline($year, SavingsCycle::LAST_MONTH)->format('D j M'),
+                    'completed' => false,
+                    'active' => false,
+                ],
+                [
+                    'step' => 3,
+                    'title' => 'Approval',
+                    'description' => 'Interest and payout approved by Iconic Wealth Hub',
+                    'completed' => false,
+                    'active' => false,
+                ],
+                [
+                    'step' => 4,
+                    'title' => 'Payout day',
+                    'description' => 'You withdraw your savings and interest',
+                    'completed' => false,
+                    'active' => false,
+                ],
+            ],
         ];
     }
 

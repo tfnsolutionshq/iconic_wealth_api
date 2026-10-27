@@ -22,7 +22,7 @@ class AssignStaffRoleRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'role' => ['required', 'string', Rule::in(Roles::staff())],
+            'role' => ['required', 'string', Rule::exists('roles', 'name')->where('guard_name', 'web')],
         ];
     }
 }

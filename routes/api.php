@@ -2,6 +2,13 @@
 
 declare(strict_types=1);
 
+use App\Http\Controllers\Api\V1\Admin\InterestConfigController;
+use App\Http\Controllers\Api\V1\Admin\InterestPayoutController;
+use App\Http\Controllers\Api\V1\Admin\DashboardController;
+use App\Http\Controllers\Api\V1\Admin\RoleController;
+use App\Http\Controllers\Api\V1\Admin\RolePermissionController;
+use App\Http\Controllers\Api\V1\Admin\SavingsDashboardController;
+use App\Http\Controllers\Api\V1\Admin\TransactionController;
 use App\Http\Controllers\Api\V1\Admin\WalletWithdrawalController;
 use App\Http\Controllers\Api\V1\Activity\ActivityController;
 use App\Http\Controllers\Api\V1\Admin\MemberController;
@@ -99,6 +106,18 @@ Route::prefix('v1')->group(function (): void {
     Route::prefix('admin')
         ->middleware(['auth:sanctum', 'active', 'staff'])
         ->group(function (): void {
+                Route::get('dashboard', [DashboardController::class, 'index'])->name('admin.dashboard');
+            Route::get('savings-dashboard', [SavingsDashboardController::class, 'index'])->name('admin.savings-dashboard');
+            Route::get('transactions', [TransactionController::class, 'index'])->name('admin.transactions.index');
+
+            Route::get('roles', [RoleController::class, 'index'])->name('admin.roles.index');
+            Route::post('roles', [RoleController::class, 'store'])->name('admin.roles.store');
+            Route::patch('roles/{role}', [RoleController::class, 'update'])->name('admin.roles.update');
+            Route::delete('roles/{role}', [RoleController::class, 'destroy'])->name('admin.roles.destroy');
+            Route::get('roles/{role}/permissions', [RolePermissionController::class, 'show'])->name('admin.roles.permissions.show');
+            Route::post('roles/{role}/permissions', [RolePermissionController::class, 'add'])->name('admin.roles.permissions.add');
+            Route::delete('roles/{role}/permissions', [RolePermissionController::class, 'remove'])->name('admin.roles.permissions.remove');
+
             Route::prefix('wallet-withdrawals')->group(function (): void {
                 Route::get('/', [WalletWithdrawalController::class, 'index'])->name('admin.wallet-withdrawals.index');
                 Route::post('{withdrawal}/approve', [WalletWithdrawalController::class, 'approve'])->name('admin.wallet-withdrawals.approve');
@@ -133,6 +152,25 @@ Route::prefix('v1')->group(function (): void {
                     ->name('admin.payout-accounts.change-requests.approve');
                 Route::post('change-requests/{changeRequest}/reject', [AdminPayoutAccountChangeRequestController::class, 'reject'])
                     ->name('admin.payout-accounts.change-requests.reject');
+            });
+
+            Route::prefix('interest')->group(function (): void {
+                Route::get('/', [InterestConfigController::class, 'index'])->name('admin.interest.index');
+                Route::post('/', [InterestConfigController::class, 'store'])->name('admin.interest.store');
+                Route::get('{interestConfig}', [InterestConfigController::class, 'show'])->name('admin.interest.show');
+                Route::patch('{interestConfig}', [InterestConfigController::class, 'update'])->name('admin.interest.update');
+                Route::post('{interestConfig}/calculate', [InterestConfigController::class, 'calculate'])->name('admin.interest.calculate');
+                Route::post('{interestConfig}/submit', [InterestConfigController::class, 'submit'])->name('admin.interest.submit');
+                Route::post('{interestConfig}/approve', [InterestConfigController::class, 'approve'])->name('admin.interest.approve');
+                Route::post('{interestConfig}/reject', [InterestConfigController::class, 'reject'])->name('admin.interest.reject');
+                Route::get('{interestConfig}/entries', [InterestConfigController::class, 'entries'])->name('admin.interest.entries');
+                Route::post('{interestConfig}/entries/{entry}/exception', [InterestConfigController::class, 'grantException'])->name('admin.interest.entries.exception');
+                Route::get('{interestConfig}/payouts', [InterestPayoutController::class, 'index'])->name('admin.interest.payouts.index');
+                Route::post('{interestConfig}/payouts/disburse', [InterestPayoutController::class, 'disburse'])->name('admin.interest.payouts.disburse');
+                Route::post('{interestConfig}/payouts/{payout}/retry', [InterestPayoutController::class, 'retry'])->name('admin.interest.payouts.retry');
+                Route::post('{interestConfig}/payouts/{payout}/mark-paid', [InterestPayoutController::class, 'markPaid'])->name('admin.interest.payouts.mark-paid');
+                Route::post('{interestConfig}/payouts/{payout}/mark-failed', [InterestPayoutController::class, 'markFailed'])->name('admin.interest.payouts.mark-failed');
+                Route::get('{interestConfig}/history', [InterestPayoutController::class, 'history'])->name('admin.interest.history');
             });
         });
 });
