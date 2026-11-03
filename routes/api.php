@@ -2,9 +2,12 @@
 
 declare(strict_types=1);
 
+use App\Http\Controllers\Api\V1\Admin\AuditLogController;
 use App\Http\Controllers\Api\V1\Admin\InterestConfigController;
 use App\Http\Controllers\Api\V1\Admin\InterestPayoutController;
 use App\Http\Controllers\Api\V1\Admin\DashboardController;
+use App\Http\Controllers\Api\V1\Admin\ReferralDashboardController;
+use App\Http\Controllers\Api\V1\Admin\TestimonialController;
 use App\Http\Controllers\Api\V1\Admin\RoleController;
 use App\Http\Controllers\Api\V1\Admin\RolePermissionController;
 use App\Http\Controllers\Api\V1\Admin\SavingsDashboardController;
@@ -12,6 +15,7 @@ use App\Http\Controllers\Api\V1\Admin\TransactionController;
 use App\Http\Controllers\Api\V1\Admin\WalletWithdrawalController;
 use App\Http\Controllers\Api\V1\Activity\ActivityController;
 use App\Http\Controllers\Api\V1\Admin\MemberController;
+use App\Http\Controllers\Api\V1\Admin\NotificationSettingController;
 use App\Http\Controllers\Api\V1\Admin\PayoutAccountChangeRequestController as AdminPayoutAccountChangeRequestController;
 use App\Http\Controllers\Api\V1\Admin\SavingsSettingChangeRequestController;
 use App\Http\Controllers\Api\V1\Admin\StaffController;
@@ -107,8 +111,21 @@ Route::prefix('v1')->group(function (): void {
         ->middleware(['auth:sanctum', 'active', 'staff'])
         ->group(function (): void {
                 Route::get('dashboard', [DashboardController::class, 'index'])->name('admin.dashboard');
+            Route::get('referrals-dashboard', [ReferralDashboardController::class, 'index'])->name('admin.referrals-dashboard');
+
+            Route::prefix('testimonials')->group(function (): void {
+                Route::get('/', [TestimonialController::class, 'index'])->name('admin.testimonials.index');
+                Route::post('/', [TestimonialController::class, 'store'])->name('admin.testimonials.store');
+                Route::patch('{testimonial}', [TestimonialController::class, 'update'])->name('admin.testimonials.update');
+                Route::delete('{testimonial}', [TestimonialController::class, 'destroy'])->name('admin.testimonials.destroy');
+                Route::post('{testimonial}/publish', [TestimonialController::class, 'publish'])->name('admin.testimonials.publish');
+                Route::post('{testimonial}/unpublish', [TestimonialController::class, 'unpublish'])->name('admin.testimonials.unpublish');
+                Route::post('{testimonial}/draft', [TestimonialController::class, 'draft'])->name('admin.testimonials.draft');
+            });
             Route::get('savings-dashboard', [SavingsDashboardController::class, 'index'])->name('admin.savings-dashboard');
             Route::get('transactions', [TransactionController::class, 'index'])->name('admin.transactions.index');
+            Route::get('audit-logs', [AuditLogController::class, 'index'])->name('admin.audit-logs.index');
+            Route::get('audit', [AuditLogController::class, 'index'])->name('admin.audit.index');
 
             Route::get('roles', [RoleController::class, 'index'])->name('admin.roles.index');
             Route::post('roles', [RoleController::class, 'store'])->name('admin.roles.store');
@@ -130,9 +147,19 @@ Route::prefix('v1')->group(function (): void {
             Route::post('members/{member}/reject', [MemberController::class, 'reject'])->name('admin.members.reject');
             Route::post('members/{member}/suspend', [MemberController::class, 'suspend'])->name('admin.members.suspend');
 
-            Route::get('staff', [StaffController::class, 'index'])->name('admin.staff.index');
-            Route::post('staff', [StaffController::class, 'store'])->name('admin.staff.store');
-            Route::patch('staff/{staff}/role', [StaffController::class, 'assignRole'])->name('admin.staff.assign-role');
+            Route::prefix('staff')->group(function (): void {
+                Route::get('/', [StaffController::class, 'index'])->name('admin.staff.index');
+                Route::post('/', [StaffController::class, 'store'])->name('admin.staff.store');
+                Route::patch('{staff}/role', [StaffController::class, 'assignRole'])->name('admin.staff.assign-role');
+            });
+
+            Route::prefix('notification-settings')->group(function (): void {
+                Route::get('/', [NotificationSettingController::class, 'index'])->name('admin.notification-settings.index');
+                Route::put('/', [NotificationSettingController::class, 'update'])->name('admin.notification-settings.update');
+                // reminder-days MUST be declared before the {event} wildcard route
+                Route::patch('reminder-days', [NotificationSettingController::class, 'updateReminderDays'])->name('admin.notification-settings.reminder-days');
+                Route::patch('{event}', [NotificationSettingController::class, 'updateSingle'])->name('admin.notification-settings.update-single');
+            });
 
             Route::get('savings-settings/change-requests', [SavingsSettingChangeRequestController::class, 'index'])
                 ->name('admin.savings-settings.index');

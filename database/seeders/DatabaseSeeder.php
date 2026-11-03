@@ -15,6 +15,8 @@ class DatabaseSeeder extends Seeder
             SuperAdminSeeder::class,
             AdminSeeder::class,
             SavingsSettingSeeder::class,
+            NotificationSettingSeeder::class,
+            PlatformSettingSeeder::class,
         ]);
     }
 }

@@ -10,6 +10,10 @@ return new class extends Migration
 {
     public function up(): void
     {
+        if (Schema::hasTable('savings_months')) {
+            return;
+        }
+
         Schema::create('savings_months', function (Blueprint $table): void {
             $table->uuid('id')->primary();
             $table->foreignUuid('member_id')->constrained('users')->cascadeOnDelete();

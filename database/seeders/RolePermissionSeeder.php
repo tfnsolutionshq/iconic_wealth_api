@@ -42,6 +42,8 @@ class RolePermissionSeeder extends Seeder
                 Permissions::STAFF_CREATE,
                 Permissions::STAFF_ASSIGN_ROLE,
                 Permissions::WALLET_MANAGE_WITHDRAWALS,
+                Permissions::NOTIFICATION_SETTINGS_VIEW,
+                Permissions::NOTIFICATION_SETTINGS_UPDATE,
             ],
             Roles::FINANCE => [
                 ...Permissions::memberReadOnly(),

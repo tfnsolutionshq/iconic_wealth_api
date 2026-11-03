@@ -10,6 +10,10 @@ return new class extends Migration
 {
     public function up(): void
     {
+        if (Schema::hasTable('interest_configs')) {
+            return;
+        }
+
         Schema::create('interest_configs', function (Blueprint $table): void {
             $table->uuid('id')->primary();
             $table->unsignedSmallInteger('year')->unique();

@@ -10,6 +10,7 @@ return new class extends Migration
 {
     public function up(): void
     {
+        if (! Schema::hasTable('users')) {
         Schema::create('users', function (Blueprint $table): void {
             $table->uuid('id')->primary();
             $table->string('member_id', 6)->nullable()->unique();
@@ -77,6 +78,7 @@ return new class extends Migration
             $table->longText('payload');
             $table->integer('last_activity')->index();
         });
+        }
     }
 
     public function down(): void

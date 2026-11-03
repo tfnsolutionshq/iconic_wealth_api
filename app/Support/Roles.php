@@ -12,6 +12,12 @@ final class Roles
 
     public const SUPER_ADMIN = 'super-admin';
 
+    public const ADMIN = 'admin';
+
+    public const FINANCE = 'finance';
+
+    public const SUPPORT = 'support';
+
     /**
      * Roles that cannot be deleted or renamed.
      *

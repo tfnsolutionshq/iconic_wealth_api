@@ -10,6 +10,10 @@ return new class extends Migration
 {
     public function up(): void
     {
+        if (Schema::hasTable('interest_entries')) {
+            return;
+        }
+
         Schema::create('interest_entries', function (Blueprint $table): void {
             $table->uuid('id')->primary();
             $table->foreignUuid('interest_config_id')->constrained('interest_configs')->cascadeOnDelete();

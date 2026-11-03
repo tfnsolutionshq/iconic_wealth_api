@@ -74,6 +74,22 @@ final class Permissions
 
     public const INTEREST_DISBURSE = 'interest:disburse';
 
+    public const AUDIT_LOGS_VIEW_ANY = 'audit-logs:view-any';
+
+    public const NOTIFICATION_SETTINGS_VIEW = 'notification-settings:view';
+
+    public const NOTIFICATION_SETTINGS_UPDATE = 'notification-settings:update';
+
+    public const TESTIMONIALS_VIEW_ANY = 'testimonials:view-any';
+
+    public const TESTIMONIALS_CREATE = 'testimonials:create';
+
+    public const TESTIMONIALS_UPDATE = 'testimonials:update';
+
+    public const TESTIMONIALS_DELETE = 'testimonials:delete';
+
+    public const TESTIMONIALS_PUBLISH = 'testimonials:publish';
+
     /**
      * @return list<string>
      */
@@ -104,6 +120,14 @@ final class Permissions
             self::INTEREST_CONFIGURE,
             self::INTEREST_APPROVE,
             self::INTEREST_DISBURSE,
+            self::AUDIT_LOGS_VIEW_ANY,
+            self::NOTIFICATION_SETTINGS_VIEW,
+            self::NOTIFICATION_SETTINGS_UPDATE,
+            self::TESTIMONIALS_VIEW_ANY,
+            self::TESTIMONIALS_CREATE,
+            self::TESTIMONIALS_UPDATE,
+            self::TESTIMONIALS_DELETE,
+            self::TESTIMONIALS_PUBLISH,
         ];
     }
 

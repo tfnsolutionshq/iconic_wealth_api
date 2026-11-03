@@ -10,6 +10,10 @@ return new class extends Migration
 {
     public function up(): void
     {
+        if (Schema::hasTable('savings_setting_change_requests')) {
+            return;
+        }
+
         Schema::create('savings_setting_change_requests', function (Blueprint $table): void {
             $table->uuid('id')->primary();
             $table->string('rule', 100)->index();

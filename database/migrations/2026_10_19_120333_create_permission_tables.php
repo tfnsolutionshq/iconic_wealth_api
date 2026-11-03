@@ -16,6 +16,9 @@ return new class extends Migration
         $pivotPermission = $columnNames['permission_pivot_key'] ?? 'permission_id';
         $modelKey = $columnNames['model_morph_key'];
 
+        if (Schema::hasTable($tableNames['permissions'])) {
+            return;
+        }
         Schema::create($tableNames['permissions'], static function (Blueprint $table): void {
             $table->uuid('id')->primary();
             $table->string('name');

@@ -18,6 +18,7 @@ use App\Http\Requests\Admin\ShowMemberRequest;
 use App\Http\Requests\Admin\SuspendMemberRequest;
 use App\Http\Resources\MemberResource;
 use App\Models\User;
+use App\Services\AuditLogger;
 use App\Traits\ApiResponse;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -70,10 +71,28 @@ class MemberController extends Controller
         );
     }
 
-    public function show(ShowMemberRequest $request, User $member): JsonResponse
-    {
+    public function show(
+        ShowMemberRequest $request,
+        User $member,
+        AuditLogger $auditLogger
+    ): JsonResponse {
         $this->ensureMember($member);
         $member->load('referredBy');
+
+        /** @var User|null $actor */
+        $actor = $request->user();
+        if ($actor !== null) {
+            $auditLogger->log(
+                actor: $actor,
+                action: 'member.viewed',
+                auditable: $member,
+                payload: [
+                    'record' => $member->member_id ?? $member->full_name,
+                    'change' => '—',
+                    'type' => 'access',
+                ],
+            );
+        }
 
         return $this->successResponse(
             data: new MemberResource($member),
