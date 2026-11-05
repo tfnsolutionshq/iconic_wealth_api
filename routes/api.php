@@ -7,6 +7,7 @@ use App\Http\Controllers\Api\V1\Admin\InterestConfigController;
 use App\Http\Controllers\Api\V1\Admin\InterestPayoutController;
 use App\Http\Controllers\Api\V1\Admin\DashboardController;
 use App\Http\Controllers\Api\V1\Admin\ReferralDashboardController;
+use App\Http\Controllers\Api\V1\Admin\ReportController;
 use App\Http\Controllers\Api\V1\Admin\TestimonialController;
 use App\Http\Controllers\Api\V1\Admin\RoleController;
 use App\Http\Controllers\Api\V1\Admin\RolePermissionController;
@@ -122,6 +123,7 @@ Route::prefix('v1')->group(function (): void {
                 Route::post('{testimonial}/unpublish', [TestimonialController::class, 'unpublish'])->name('admin.testimonials.unpublish');
                 Route::post('{testimonial}/draft', [TestimonialController::class, 'draft'])->name('admin.testimonials.draft');
             });
+            Route::get('reports', [ReportController::class, 'index'])->name('admin.reports.index');
             Route::get('savings-dashboard', [SavingsDashboardController::class, 'index'])->name('admin.savings-dashboard');
             Route::get('transactions', [TransactionController::class, 'index'])->name('admin.transactions.index');
             Route::get('audit-logs', [AuditLogController::class, 'index'])->name('admin.audit-logs.index');

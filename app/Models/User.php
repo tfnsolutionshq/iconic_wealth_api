@@ -12,6 +12,7 @@ use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Builder;
@@ -130,6 +131,13 @@ class User extends Authenticatable
     public function savingsMonths(): HasMany
     {
         return $this->hasMany(SavingsMonth::class, 'member_id');
+    }
+
+    public function selectedInterestConfigs(): BelongsToMany
+    {
+        return $this->belongsToMany(InterestConfig::class, 'interest_config_members', 'member_id', 'interest_config_id')
+            ->using(InterestConfigMember::class)
+            ->withTimestamps();
     }
 
     public function savingsContributions(): HasMany

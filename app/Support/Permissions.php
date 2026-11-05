@@ -90,6 +90,8 @@ final class Permissions
 
     public const TESTIMONIALS_PUBLISH = 'testimonials:publish';
 
+    public const REPORTS_VIEW_ANY = 'reports:view-any';
+
     /**
      * @return list<string>
      */
@@ -128,6 +130,7 @@ final class Permissions
             self::TESTIMONIALS_UPDATE,
             self::TESTIMONIALS_DELETE,
             self::TESTIMONIALS_PUBLISH,
+            self::REPORTS_VIEW_ANY,
         ];
     }
 
@@ -243,6 +246,7 @@ final class Permissions
         return [
             self::SAVINGS_VIEW_ANY,
             self::TRANSACTIONS_VIEW_ANY,
+            self::REPORTS_VIEW_ANY,
         ];
     }
 

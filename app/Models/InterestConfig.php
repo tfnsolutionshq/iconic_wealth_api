@@ -8,6 +8,7 @@ use App\Enums\InterestConfigStatus;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class InterestConfig extends Model
@@ -19,6 +20,7 @@ class InterestConfig extends Model
         'savings_start',
         'savings_end',
         'contribution_close',
+        'rate_type',
         'rate',
         'rounding',
         'applies_to',
@@ -72,6 +74,18 @@ class InterestConfig extends Model
     public function payouts(): HasMany
     {
         return $this->hasMany(InterestPayout::class);
+    }
+
+    public function ranges(): HasMany
+    {
+        return $this->hasMany(InterestConfigRange::class, 'interest_config_id')->orderBy('order');
+    }
+
+    public function selectedMembers(): BelongsToMany
+    {
+        return $this->belongsToMany(User::class, 'interest_config_members', 'interest_config_id', 'member_id')
+            ->using(InterestConfigMember::class)
+            ->withTimestamps();
     }
 
     public function isEditable(): bool

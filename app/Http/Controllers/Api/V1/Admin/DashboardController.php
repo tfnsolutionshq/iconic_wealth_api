@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Api\V1\Admin;
 
+use App\Enums\InterestEntryStatus;
 use App\Enums\SavingsContributionStatus;
 use App\Enums\SavingsMonthStatus;
 use App\Enums\UserType;
 use App\Http\Controllers\Controller;
+use App\Models\InterestConfig;
 use App\Models\SavingsContribution;
 use App\Models\SavingsMonth;
 use App\Models\User;
@@ -82,6 +84,23 @@ class DashboardController extends Controller
             ];
         }
 
+        $interestConfig = InterestConfig::query()
+            ->where('year', $year)
+            ->first();
+
+        $eligible = null;
+        $forfeited = null;
+
+        if ($interestConfig !== null && $interestConfig->calculation_run_at !== null) {
+            $eligible = $interestConfig->entries()
+                ->whereIn('status', [InterestEntryStatus::ELIGIBLE->value, InterestEntryStatus::EXCEPTION->value])
+                ->count();
+
+            $forfeited = $interestConfig->entries()
+                ->where('status', InterestEntryStatus::FORFEITED->value)
+                ->count();
+        }
+
         return $this->successResponse(
             data: [
                 'year' => $year,
@@ -93,8 +112,8 @@ class DashboardController extends Controller
                 'pending_payments' => $pendingPayments,
                 'monthly_compliance' => $monthlyCompliance,
                 'interest_eligibility' => [
-                    'eligible' => null,
-                    'forfeited' => null,
+                    'eligible' => $eligible,
+                    'forfeited' => $forfeited,
                 ],
             ],
             message: 'Dashboard data retrieved successfully.'

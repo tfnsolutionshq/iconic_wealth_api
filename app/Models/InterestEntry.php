@@ -19,6 +19,7 @@ class InterestEntry extends Model
         'member_id',
         'total_contributions',
         'share_percent',
+        'applied_rate',
         'interest_amount',
         'status',
         'forfeiture_reason',
@@ -31,6 +32,7 @@ class InterestEntry extends Model
         return [
             'total_contributions' => 'decimal:2',
             'share_percent'       => 'decimal:4',
+            'applied_rate'        => 'decimal:2',
             'interest_amount'     => 'decimal:2',
             'status'              => InterestEntryStatus::class,
             'exception_granted'   => 'boolean',

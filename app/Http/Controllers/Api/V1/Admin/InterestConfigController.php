@@ -10,6 +10,7 @@ use App\Enums\SavingsContributionStatus;
 use App\Enums\SavingsMonthStatus;
 use App\Http\Controllers\Controller;
 use App\Models\InterestConfig;
+use App\Models\InterestConfigRange;
 use App\Models\InterestEntry;
 use App\Models\SavingsMonth;
 use App\Models\User;
@@ -35,7 +36,13 @@ class InterestConfigController extends Controller
     {
         $this->authorize(Permissions::INTEREST_CONFIGURE);
 
-        $configs = InterestConfig::with(['createdBy:id,first_name,last_name', 'submittedBy:id,first_name,last_name', 'reviewedBy:id,first_name,last_name'])
+        $configs = InterestConfig::with([
+            'createdBy:id,first_name,last_name',
+            'submittedBy:id,first_name,last_name',
+            'reviewedBy:id,first_name,last_name',
+            'selectedMembers:id,member_id,first_name,last_name,email',
+            'ranges',
+        ])
             ->orderByDesc('year')
             ->get();
 
@@ -49,7 +56,13 @@ class InterestConfigController extends Controller
     {
         $this->authorize(Permissions::INTEREST_CONFIGURE);
 
-        $interestConfig->load(['createdBy:id,first_name,last_name', 'submittedBy:id,first_name,last_name', 'reviewedBy:id,first_name,last_name']);
+        $interestConfig->load([
+            'createdBy:id,first_name,last_name',
+            'submittedBy:id,first_name,last_name',
+            'reviewedBy:id,first_name,last_name',
+            'selectedMembers:id,member_id,first_name,last_name,email',
+            'ranges',
+        ]);
 
         return $this->successResponse(
             data: $this->formatConfig($interestConfig),
@@ -64,25 +77,64 @@ class InterestConfigController extends Controller
         $this->authorize(Permissions::INTEREST_CONFIGURE);
 
         $data = $request->validate([
-            'year'                => ['required', 'integer', 'min:2020', 'unique:interest_configs,year'],
-            'savings_start'       => ['required', 'date'],
-            'savings_end'         => ['required', 'date', 'after:savings_start'],
-            'contribution_close'  => ['required', 'date', 'after_or_equal:savings_end'],
-            'rate'                => ['required', 'numeric', 'min:0.01', 'max:100'],
-            'rounding'            => ['required', 'in:naira,kobo'],
-            'applies_to'          => ['required', 'in:all,selected'],
-            'proportional_basis'  => ['required', 'boolean'],
+            'year'                 => ['required', 'integer', 'min:2020', 'unique:interest_configs,year'],
+            'savings_start'        => ['required', 'date'],
+            'savings_end'          => ['required', 'date', 'after:savings_start'],
+            'contribution_close'   => ['required', 'date', 'after_or_equal:savings_end'],
+            'rate_type'            => ['sometimes', 'in:fixed,range'],
+            'rate'                 => ['nullable', 'numeric', 'min:0.01', 'max:100'],
+            'ranges'               => ['nullable', 'array'],
+            'ranges.*.from_amount' => ['required_with:ranges', 'numeric', 'min:0'],
+            'ranges.*.to_amount'   => ['nullable', 'numeric'],
+            'ranges.*.rate'        => ['required_with:ranges', 'numeric', 'min:0', 'max:100'],
+            'rounding'             => ['required', 'in:naira,kobo'],
+            'applies_to'           => ['required', 'in:all,selected'],
+            'member_ids'           => ['required_if:applies_to,selected', 'array', 'min:1'],
+            'member_ids.*'         => ['uuid', 'exists:users,id'],
+            'proportional_basis'   => ['required', 'boolean'],
         ]);
+
+        $rateType = $data['rate_type'] ?? (!empty($data['ranges']) ? 'range' : 'fixed');
+        $data['rate_type'] = $rateType;
+
+        if ($rateType === 'fixed') {
+            abort_if(empty($data['rate']), Response::HTTP_UNPROCESSABLE_ENTITY, 'The rate field is required when rate type is fixed.');
+        } else {
+            $ranges = $data['ranges'] ?? [];
+            $this->validateRanges($ranges);
+        }
+
+        $rangesData = $data['ranges'] ?? [];
+        unset($data['ranges']);
+
+        $memberIds = $data['member_ids'] ?? [];
+        unset($data['member_ids']);
 
         /** @var User $actor */
         $actor = $request->user();
 
-        $config = DB::transaction(function () use ($data, $actor): InterestConfig {
+        $config = DB::transaction(function () use ($data, $rangesData, $memberIds, $actor): InterestConfig {
             $config = InterestConfig::create([
                 ...$data,
                 'status'         => InterestConfigStatus::DRAFT,
                 'created_by_id'  => $actor->id,
             ]);
+
+            if ($config->rate_type === 'range' && !empty($rangesData)) {
+                usort($rangesData, fn ($a, $b) => bccomp((string) $a['from_amount'], (string) $b['from_amount'], 2));
+                foreach ($rangesData as $order => $rangeItem) {
+                    $config->ranges()->create([
+                        'from_amount' => $rangeItem['from_amount'],
+                        'to_amount'   => $rangeItem['to_amount'] ?? null,
+                        'rate'        => $rangeItem['rate'],
+                        'order'       => $order + 1,
+                    ]);
+                }
+            }
+
+            if ($config->applies_to === 'selected' && !empty($memberIds)) {
+                $config->selectedMembers()->sync($memberIds);
+            }
 
             $this->auditLogger->log($actor, 'interest.config.created', $config, ['year' => $config->year]);
 
@@ -90,7 +142,11 @@ class InterestConfigController extends Controller
         });
 
         return $this->successResponse(
-            data: $this->formatConfig($config->load(['createdBy:id,first_name,last_name'])),
+            data: $this->formatConfig($config->load([
+                'createdBy:id,first_name,last_name',
+                'selectedMembers:id,member_id,first_name,last_name,email',
+                'ranges',
+            ])),
             message: 'Interest configuration created.',
             code: Response::HTTP_CREATED
         );
@@ -103,19 +159,46 @@ class InterestConfigController extends Controller
         abort_unless($interestConfig->isEditable(), Response::HTTP_FORBIDDEN, 'This configuration can no longer be edited.');
 
         $data = $request->validate([
-            'savings_start'       => ['sometimes', 'date'],
-            'savings_end'         => ['sometimes', 'date', 'after:savings_start'],
-            'contribution_close'  => ['sometimes', 'date', 'after_or_equal:savings_end'],
-            'rate'                => ['sometimes', 'numeric', 'min:0.01', 'max:100'],
-            'rounding'            => ['sometimes', 'in:naira,kobo'],
-            'applies_to'          => ['sometimes', 'in:all,selected'],
-            'proportional_basis'  => ['sometimes', 'boolean'],
+            'savings_start'        => ['sometimes', 'date'],
+            'savings_end'          => ['sometimes', 'date', 'after:savings_start'],
+            'contribution_close'   => ['sometimes', 'date', 'after_or_equal:savings_end'],
+            'rate_type'            => ['sometimes', 'in:fixed,range'],
+            'rate'                 => ['nullable', 'numeric', 'min:0.01', 'max:100'],
+            'ranges'               => ['nullable', 'array'],
+            'ranges.*.from_amount' => ['required_with:ranges', 'numeric', 'min:0'],
+            'ranges.*.to_amount'   => ['nullable', 'numeric'],
+            'ranges.*.rate'        => ['required_with:ranges', 'numeric', 'min:0', 'max:100'],
+            'rounding'             => ['sometimes', 'in:naira,kobo'],
+            'applies_to'           => ['sometimes', 'in:all,selected'],
+            'member_ids'           => ['required_if:applies_to,selected', 'array', 'min:1'],
+            'member_ids.*'         => ['uuid', 'exists:users,id'],
+            'proportional_basis'   => ['sometimes', 'boolean'],
         ]);
+
+        $appliesRateType = $data['rate_type'] ?? $interestConfig->rate_type ?? 'fixed';
+        if (isset($data['ranges']) && !isset($data['rate_type'])) {
+            $appliesRateType = 'range';
+            $data['rate_type'] = 'range';
+        }
+
+        if ($appliesRateType === 'fixed' && array_key_exists('rate', $data)) {
+            abort_if(empty($data['rate']), Response::HTTP_UNPROCESSABLE_ENTITY, 'The rate field is required when rate type is fixed.');
+        } elseif ($appliesRateType === 'range' && array_key_exists('ranges', $data)) {
+            $this->validateRanges($data['ranges'] ?? []);
+        }
+
+        $hasRanges = array_key_exists('ranges', $data);
+        $rangesData = $data['ranges'] ?? [];
+        unset($data['ranges']);
+
+        $hasMemberIds = array_key_exists('member_ids', $data);
+        $memberIds = $data['member_ids'] ?? [];
+        unset($data['member_ids']);
 
         /** @var User $actor */
         $actor = $request->user();
 
-        DB::transaction(function () use ($interestConfig, $data, $actor): void {
+        DB::transaction(function () use ($interestConfig, $data, $appliesRateType, $hasRanges, $rangesData, $hasMemberIds, $memberIds, $actor): void {
             // Reset to draft if rejected and being edited again
             if ($interestConfig->status === InterestConfigStatus::REJECTED) {
                 $data['status'] = InterestConfigStatus::DRAFT;
@@ -123,6 +206,31 @@ class InterestConfigController extends Controller
             }
 
             $interestConfig->update($data);
+
+            if ($appliesRateType === 'range' && $hasRanges) {
+                $interestConfig->ranges()->delete();
+                usort($rangesData, fn ($a, $b) => bccomp((string) $a['from_amount'], (string) $b['from_amount'], 2));
+                foreach ($rangesData as $order => $rangeItem) {
+                    $interestConfig->ranges()->create([
+                        'from_amount' => $rangeItem['from_amount'],
+                        'to_amount'   => $rangeItem['to_amount'] ?? null,
+                        'rate'        => $rangeItem['rate'],
+                        'order'       => $order + 1,
+                    ]);
+                }
+            } elseif ($appliesRateType === 'fixed' && array_key_exists('rate_type', $data)) {
+                $interestConfig->ranges()->delete();
+            }
+
+            $appliesTo = $data['applies_to'] ?? $interestConfig->applies_to;
+
+            if ($appliesTo === 'selected') {
+                if ($hasMemberIds) {
+                    $interestConfig->selectedMembers()->sync($memberIds);
+                }
+            } else {
+                $interestConfig->selectedMembers()->detach();
+            }
 
             // Invalidate previous calculation when config changes
             $interestConfig->entries()->delete();
@@ -132,7 +240,13 @@ class InterestConfigController extends Controller
         });
 
         return $this->successResponse(
-            data: $this->formatConfig($interestConfig->fresh(['createdBy:id,first_name,last_name', 'submittedBy:id,first_name,last_name', 'reviewedBy:id,first_name,last_name'])),
+            data: $this->formatConfig($interestConfig->fresh([
+                'createdBy:id,first_name,last_name',
+                'submittedBy:id,first_name,last_name',
+                'reviewedBy:id,first_name,last_name',
+                'selectedMembers:id,member_id,first_name,last_name,email',
+                'ranges',
+            ])),
             message: 'Interest configuration updated.'
         );
     }
@@ -172,8 +286,10 @@ class InterestConfigController extends Controller
                     ? bcdiv($row['contributions'], $totalContributions, 6)
                     : '0';
 
+                $appliedRate = $this->resolveRateForAmount($row['contributions'], $interestConfig);
+
                 $rawInterest = bcmul(
-                    bcmul($row['contributions'], bcdiv((string) $interestConfig->rate, '100', 6), 6),
+                    bcmul($row['contributions'], bcdiv($appliedRate, '100', 6), 6),
                     '1',
                     6
                 );
@@ -185,6 +301,7 @@ class InterestConfigController extends Controller
                     'member_id'           => $row['member']->id,
                     'total_contributions' => $row['contributions'],
                     'share_percent'       => bcmul($sharePercent, '100', 4),
+                    'applied_rate'        => $appliedRate,
                     'interest_amount'     => $interest,
                     'status'              => $isForfeited ? InterestEntryStatus::FORFEITED : InterestEntryStatus::ELIGIBLE,
                     'forfeiture_reason'   => $row['forfeitureReason'],
@@ -235,7 +352,12 @@ class InterestConfigController extends Controller
         });
 
         return $this->successResponse(
-            data: $this->formatConfig($interestConfig->fresh(['createdBy:id,first_name,last_name', 'submittedBy:id,first_name,last_name'])),
+            data: $this->formatConfig($interestConfig->fresh([
+                'createdBy:id,first_name,last_name',
+                'submittedBy:id,first_name,last_name',
+                'selectedMembers:id,member_id,first_name,last_name,email',
+                'ranges',
+            ])),
             message: 'Configuration submitted for approval.'
         );
     }
@@ -268,7 +390,13 @@ class InterestConfigController extends Controller
         });
 
         return $this->successResponse(
-            data: $this->formatConfig($interestConfig->fresh(['createdBy:id,first_name,last_name', 'submittedBy:id,first_name,last_name', 'reviewedBy:id,first_name,last_name'])),
+            data: $this->formatConfig($interestConfig->fresh([
+                'createdBy:id,first_name,last_name',
+                'submittedBy:id,first_name,last_name',
+                'reviewedBy:id,first_name,last_name',
+                'selectedMembers:id,member_id,first_name,last_name,email',
+                'ranges',
+            ])),
             message: 'Configuration approved. Payout batch created.'
         );
     }
@@ -298,7 +426,13 @@ class InterestConfigController extends Controller
         });
 
         return $this->successResponse(
-            data: $this->formatConfig($interestConfig->fresh(['createdBy:id,first_name,last_name', 'submittedBy:id,first_name,last_name', 'reviewedBy:id,first_name,last_name'])),
+            data: $this->formatConfig($interestConfig->fresh([
+                'createdBy:id,first_name,last_name',
+                'submittedBy:id,first_name,last_name',
+                'reviewedBy:id,first_name,last_name',
+                'selectedMembers:id,member_id,first_name,last_name,email',
+                'ranges',
+            ])),
             message: 'Configuration returned to submitter.'
         );
     }
@@ -341,6 +475,7 @@ class InterestConfigController extends Controller
                     'member'              => ['id' => $e->member->id, 'member_id' => $e->member->member_id, 'name' => $e->member->full_name],
                     'total_contributions' => (float) $e->total_contributions,
                     'share_percent'       => round((float) $e->share_percent, 1),
+                    'applied_rate'        => $e->applied_rate !== null ? (float) $e->applied_rate : null,
                     'interest_amount'     => (float) $e->interest_amount,
                     'status'              => $e->status->value,
                     'status_label'        => $e->status->label(),
@@ -365,15 +500,18 @@ class InterestConfigController extends Controller
         $actor = $request->user();
 
         DB::transaction(function () use ($entry, $interestConfig, $actor): void {
+            $appliedRate = $this->resolveRateForAmount((string) $entry->total_contributions, $interestConfig);
+
             // Recalculate interest for this member
             $rawInterest = bcmul(
-                bcmul((string) $entry->total_contributions, bcdiv((string) $interestConfig->rate, '100', 6), 6),
+                bcmul((string) $entry->total_contributions, bcdiv($appliedRate, '100', 6), 6),
                 '1',
                 6
             );
 
             $entry->update([
                 'status'                  => InterestEntryStatus::EXCEPTION,
+                'applied_rate'            => $appliedRate,
                 'interest_amount'         => $this->applyRounding($rawInterest, $interestConfig->rounding),
                 'exception_granted'       => true,
                 'exception_granted_by_id' => $actor->id,
@@ -392,11 +530,17 @@ class InterestConfigController extends Controller
      */
     private function resolveMembers(InterestConfig $config): \Illuminate\Database\Eloquent\Collection
     {
-        return User::query()
+        $query = User::query()
             ->members()
             ->active()
-            ->whereHas('savingsMonths', fn ($q) => $q->where('year', $config->year))
-            ->get();
+            ->whereHas('savingsMonths', fn ($q) => $q->where('year', $config->year));
+
+        if ($config->applies_to === 'selected') {
+            $selectedIds = $config->selectedMembers()->pluck('users.id');
+            $query->whereIn('id', $selectedIds);
+        }
+
+        return $query->get();
     }
 
     /**
@@ -484,9 +628,28 @@ class InterestConfigController extends Controller
             'savings_start'        => $c->savings_start?->toDateString(),
             'savings_end'          => $c->savings_end?->toDateString(),
             'contribution_close'   => $c->contribution_close?->toDateString(),
-            'rate'                 => (float) $c->rate,
+            'rate_type'            => $c->rate_type ?? 'fixed',
+            'rate'                 => $c->rate !== null ? (float) $c->rate : null,
+            'ranges'               => $c->ranges->map(fn (InterestConfigRange $r) => [
+                'id'          => $r->id,
+                'from_amount' => (float) $r->from_amount,
+                'to_amount'   => $r->to_amount !== null ? (float) $r->to_amount : null,
+                'rate'        => (float) $r->rate,
+                'order'       => $r->order,
+            ])->values()->all(),
             'rounding'             => $c->rounding,
             'applies_to'           => $c->applies_to,
+            'selected_member_ids'  => $c->applies_to === 'selected'
+                ? $c->selectedMembers->pluck('id')->values()->all()
+                : [],
+            'selected_members'     => $c->applies_to === 'selected'
+                ? $c->selectedMembers->map(fn (User $m) => [
+                    'id'        => $m->id,
+                    'member_id' => $m->member_id,
+                    'name'      => $m->full_name,
+                    'email'     => $m->email,
+                ])->values()->all()
+                : [],
             'proportional_basis'   => $c->proportional_basis,
             'status'               => $c->status->value,
             'status_label'         => $c->status->label(),
@@ -506,16 +669,114 @@ class InterestConfigController extends Controller
      */
     private function formatCalculationSummary(InterestConfig $config, \Illuminate\Support\Collection $entries): array
     {
-        $eligible  = $entries->filter(fn ($e) => $e->status === InterestEntryStatus::ELIGIBLE);
+        $eligible  = $entries->filter(fn ($e) => in_array($e->status, [InterestEntryStatus::ELIGIBLE, InterestEntryStatus::EXCEPTION], true));
         $forfeited = $entries->filter(fn ($e) => $e->status === InterestEntryStatus::FORFEITED);
 
         return [
             'period'         => $config->savings_start->toDateString().' – '.$config->savings_end->toDateString(),
-            'rate'           => (float) $config->rate,
+            'rate_type'      => $config->rate_type ?? 'fixed',
+            'rate'           => $config->rate !== null ? (float) $config->rate : null,
+            'ranges'         => $config->ranges->map(fn (InterestConfigRange $r) => [
+                'from_amount' => (float) $r->from_amount,
+                'to_amount'   => $r->to_amount !== null ? (float) $r->to_amount : null,
+                'rate'        => (float) $r->rate,
+            ])->values()->all(),
             'applies_to'     => $config->applies_to,
             'eligible'       => $eligible->count(),
             'forfeited'      => $forfeited->count(),
             'total_interest' => round((float) $eligible->sum(fn ($e) => (float) $e->interest_amount), 2),
         ];
+    }
+
+    /**
+     * @param array<int, array{from_amount: mixed, to_amount?: mixed, rate: mixed}> $ranges
+     */
+    private function validateRanges(array $ranges): void
+    {
+        if (empty($ranges)) {
+            abort(Response::HTTP_UNPROCESSABLE_ENTITY, 'At least one range is required when rate type is range.');
+        }
+
+        // Sort ranges by from_amount ascending
+        usort($ranges, fn ($a, $b) => bccomp((string) $a['from_amount'], (string) $b['from_amount'], 2));
+
+        $count = count($ranges);
+
+        for ($i = 0; $i < $count; $i++) {
+            $current = $ranges[$i];
+            $currentFrom = (string) $current['from_amount'];
+            $currentTo = isset($current['to_amount']) && $current['to_amount'] !== null && $current['to_amount'] !== ''
+                ? (string) $current['to_amount']
+                : null;
+
+            if ($currentTo !== null && bccomp($currentTo, $currentFrom, 2) <= 0) {
+                abort(
+                    Response::HTTP_UNPROCESSABLE_ENTITY,
+                    "Invalid range at Tier #".($i + 1).": to_amount ({$currentTo}) must be greater than from_amount ({$currentFrom})."
+                );
+            }
+
+            // An open-ended tier (to_amount is null) must be the last tier
+            if ($currentTo === null && $i < $count - 1) {
+                abort(
+                    Response::HTTP_UNPROCESSABLE_ENTITY,
+                    "Open-ended range (with no to_amount) at Tier #".($i + 1)." must be the last tier."
+                );
+            }
+
+            if ($i < $count - 1) {
+                $next = $ranges[$i + 1];
+                $nextFrom = (string) $next['from_amount'];
+
+                // Overlap check
+                if (bccomp($nextFrom, $currentTo, 2) <= 0) {
+                    abort(
+                        Response::HTTP_UNPROCESSABLE_ENTITY,
+                        "Range overlap detected: Tier #".($i + 2)." starts at {$nextFrom} which overlaps with Tier #".($i + 1)." ending at {$currentTo}."
+                    );
+                }
+
+                // Gap check:
+                // Expected next start is either currentTo + 1 (whole currency) or currentTo + 0.01 (kobo)
+                $expectedNextInteger = bcadd($currentTo, '1', 2);
+                $expectedNextDecimal = bcadd($currentTo, '0.01', 2);
+
+                $matchesInteger = bccomp($nextFrom, $expectedNextInteger, 2) === 0;
+                $matchesDecimal = bccomp($nextFrom, $expectedNextDecimal, 2) === 0;
+
+                if (! $matchesInteger && ! $matchesDecimal) {
+                    abort(
+                        Response::HTTP_UNPROCESSABLE_ENTITY,
+                        "Range gap detected between Tier #".($i + 1)." and Tier #".($i + 2).": Tier #".($i + 2)." starts at {$nextFrom}, but Tier #".($i + 1)." ends at {$currentTo}. Expected Tier #".($i + 2)." to start at {$expectedNextInteger} (or {$expectedNextDecimal})."
+                    );
+                }
+            }
+        }
+    }
+
+    private function resolveRateForAmount(string $amount, InterestConfig $config): string
+    {
+        if ($config->rate_type === 'fixed') {
+            return (string) ($config->rate ?? '0.00');
+        }
+
+        $ranges = $config->ranges;
+        if ($ranges->isEmpty()) {
+            return (string) ($config->rate ?? '0.00');
+        }
+
+        foreach ($ranges as $range) {
+            $from = (string) $range->from_amount;
+            $to = $range->to_amount !== null ? (string) $range->to_amount : null;
+
+            $aboveOrEqualFrom = bccomp($amount, $from, 2) >= 0;
+            $belowOrEqualTo = $to === null || bccomp($amount, $to, 2) <= 0;
+
+            if ($aboveOrEqualFrom && $belowOrEqualTo) {
+                return (string) $range->rate;
+            }
+        }
+
+        return '0.00';
     }
 }
