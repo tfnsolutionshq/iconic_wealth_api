@@ -54,6 +54,14 @@ class PayoutAccountController extends Controller
     {
         $banks = $paystack->listBanks();
 
+        if ($search = $request->query('search')) {
+            $search = strtolower(trim((string) $search));
+            $banks = array_values(array_filter(
+                $banks,
+                fn (array $bank): bool => str_contains(strtolower((string) ($bank['name'] ?? '')), $search)
+            ));
+        }
+
         return $this->successResponse(
             data: $banks,
             message: 'Banks retrieved successfully.'

@@ -38,6 +38,10 @@ class UserResource extends JsonResource
             'roles' => $this->getRoleNames()->values(),
             'permissions' => $this->getAllPermissions()->pluck('name')->values(),
             'created_at' => $this->created_at?->toIso8601String(),
+            'is_profile_complete' => $this->when(
+                $this->isMember(),
+                fn () => $this->payoutBankAccount()->exists(),
+            ),
         ];
     }
 }
