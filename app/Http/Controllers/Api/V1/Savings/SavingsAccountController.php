@@ -64,11 +64,11 @@ class SavingsAccountController extends Controller
         );
     }
 
-    public function months(ListSavingsMonthsRequest $request): JsonResponse
+    public function months(ListSavingsMonthsRequest $request, SavingsPeriodResolver $periods): JsonResponse
     {
         /** @var User $member */
         $member = $request->user();
-        $year = (int) $request->validated('year');
+        $year = (int) ($request->validated('year') ?? now()->format('Y'));
 
         // The member's first savings month determines when they started
         $firstMonth = $member->savingsMonths()
@@ -120,9 +120,14 @@ class SavingsAccountController extends Controller
                 continue;
             }
 
-            // After member started but no row yet — upcoming or missed (will be handled by auto-close job)
+            // After member started but no row yet — upcoming or missed
             $deadline = SavingsCycle::deadline($year, $m);
             $isPast = $deadline->isPast();
+            $isCatchUp = $periods->isCatchUpMonth($member, $year, $m);
+
+            $status = ($isPast && ! $isCatchUp)
+                ? SavingsMonthStatus::DEFAULTED
+                : SavingsMonthStatus::UPCOMING;
 
             $calendar[] = [
                 'id' => null,
@@ -130,26 +135,42 @@ class SavingsAccountController extends Controller
                 'month' => $m,
                 'period' => SavingsCycle::periodKey($year, $m),
                 'month_name' => SavingsCycle::monthName($m),
-                'status' => $isPast
-                    ? SavingsMonthStatus::DEFAULTED->value
-                    : SavingsMonthStatus::UPCOMING->value,
-                'status_label' => $isPast
-                    ? SavingsMonthStatus::DEFAULTED->label()
-                    : SavingsMonthStatus::UPCOMING->label(),
+                'status' => $status->value,
+                'status_label' => $status->label(),
                 'target_amount' => null,
                 'saved_amount' => '0.00',
                 'remaining_amount' => '0.00',
                 'progress_percentage' => null,
                 'target_met' => false,
                 'contributions_count' => 0,
-                'close_note' => 'Closed automatically after '.$deadline->format('D j M'),
+                'close_note' => ($isPast && ! $isCatchUp) ? 'Closed automatically after '.$deadline->format('D j M') : null,
                 'deadline' => $deadline->toIso8601String(),
             ];
         }
 
+        if ($request->filled('search')) {
+            $search = trim((string) $request->validated('search'));
+            $calendar = array_values(array_filter($calendar, fn ($item) => 
+                str_contains((string) $item['period'], $search) || 
+                str_contains(strtolower((string) $item['month_name']), strtolower($search))
+            ));
+        }
+
+        $perPage = (int) ($request->validated('per_page') ?? 15);
+        $page = (int) ($request->validated('page') ?? 1);
+        $total = count($calendar);
+        $slice = array_slice($calendar, ($page - 1) * $perPage, $perPage);
+        $lastPage = max(1, (int) ceil($total / $perPage));
+
         return $this->successResponse(
-            data: $calendar,
+            data: $slice,
             message: 'Savings months retrieved successfully.',
+            meta: [
+                'current_page' => $page,
+                'per_page' => $perPage,
+                'last_page' => $lastPage,
+                'total' => $total,
+            ],
         );
     }
 
@@ -343,16 +364,18 @@ class SavingsAccountController extends Controller
         );
 
         $months = $member->savingsMonths()
-            ->whereIn('status', [
-                SavingsMonthStatus::LOCKED->value,
-                SavingsMonthStatus::DEFAULTED->value,
-            ])
-            ->orderBy('year')
+            ->where('year', $year)
+            ->where(function (Builder $query): void {
+                $query->whereIn('status', [
+                    SavingsMonthStatus::LOCKED->value,
+                    SavingsMonthStatus::DEFAULTED->value,
+                ])->orWhereHas('contributions', fn (Builder $q) => $q->where('status', SavingsContributionStatus::CONFIRMED->value));
+            })
             ->orderBy('month')
-            ->get(['status', 'year', 'month']);
+            ->get();
 
         $closedCount = $months->count();
-        $targetMetCount = $months->where('status', SavingsMonthStatus::LOCKED)->count();
+        $targetMetCount = $months->filter(fn (SavingsMonth $m) => $m->status === SavingsMonthStatus::LOCKED || $m->targetMet())->count();
 
         $streak = 0;
         foreach ($months->reverse() as $m) {

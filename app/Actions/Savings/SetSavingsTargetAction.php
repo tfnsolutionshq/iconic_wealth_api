@@ -46,7 +46,7 @@ final class SetSavingsTargetAction
             if ($month === null) {
                 [$startYear] = $this->periods->startPeriod($member);
 
-                if ($startYear > (int) now()->format('Y')) {
+                if ($startYear > (int) now()->format('Y') + 1) {
                     throw new SavingsCycleNotStartedException($startYear);
                 }
 

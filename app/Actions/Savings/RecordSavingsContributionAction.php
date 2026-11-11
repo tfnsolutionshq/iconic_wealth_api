@@ -34,6 +34,7 @@ final class RecordSavingsContributionAction
         private readonly PaymentGateway $gateway,
         private readonly SavingsReferenceGenerator $references,
         private readonly AuditLogger $auditLogger,
+        private readonly AllocateSavingsContributionAction $allocator,
     ) {
     }
 
@@ -92,6 +93,10 @@ final class RecordSavingsContributionAction
                 'net_amount' => $net,
                 'status' => $status->value,
             ]);
+
+            if ($status === SavingsContributionStatus::CONFIRMED) {
+                $contribution = $this->allocator->execute($contribution);
+            }
 
             return $contribution->load('savingsMonth');
         });

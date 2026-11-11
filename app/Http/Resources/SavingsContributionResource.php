@@ -22,6 +22,7 @@ class SavingsContributionResource extends JsonResource
 
         return [
             'id' => $contribution->id,
+            'parent_id' => $contribution->parent_id,
             'reference' => $contribution->reference,
             'amount' => $contribution->amount,
             'platform_charge' => $contribution->platform_charge,

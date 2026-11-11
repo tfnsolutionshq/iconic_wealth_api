@@ -8,6 +8,7 @@ use App\Enums\SavingsContributionStatus;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
  * An append-only record of a member savings payment.
@@ -22,6 +23,7 @@ class SavingsContribution extends Model
     protected $fillable = [
         'member_id',
         'savings_month_id',
+        'parent_id',
         'reference',
         'amount',
         'platform_charge',
@@ -54,5 +56,15 @@ class SavingsContribution extends Model
     public function savingsMonth(): BelongsTo
     {
         return $this->belongsTo(SavingsMonth::class);
+    }
+
+    public function parent(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'parent_id');
+    }
+
+    public function children(): HasMany
+    {
+        return $this->hasMany(self::class, 'parent_id');
     }
 }

@@ -20,6 +20,7 @@ final class ConfirmSavingsContributionAction
 {
     public function __construct(
         private readonly AuditLogger $auditLogger,
+        private readonly AllocateSavingsContributionAction $allocator,
     ) {
     }
 
@@ -35,11 +36,13 @@ final class ConfirmSavingsContributionAction
                 return $contribution->load('savingsMonth');
             }
 
-            $contribution->forceFill([
-                'status' => SavingsContributionStatus::CONFIRMED,
-                'confirmed_at' => now(),
-                'gateway_reference' => $gatewayReference ?? $contribution->gateway_reference,
-            ])->save();
+            if ($gatewayReference !== null) {
+                $contribution->forceFill([
+                    'gateway_reference' => $gatewayReference,
+                ])->save();
+            }
+
+            $contribution = $this->allocator->execute($contribution);
 
             $this->auditLogger->log($contribution->member, 'savings.contribution.confirmed', $contribution, [
                 'reference' => $contribution->reference,
