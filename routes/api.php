@@ -22,6 +22,7 @@ use App\Http\Controllers\Api\V1\Admin\SavingsSettingChangeRequestController;
 use App\Http\Controllers\Api\V1\Admin\StaffController;
 use App\Http\Controllers\Api\V1\Auth\AuthController;
 use App\Http\Controllers\Api\V1\Auth\MemberRegistrationController;
+use App\Http\Controllers\Api\V1\Payments\PaystackCallbackController;
 use App\Http\Controllers\Api\V1\Payments\PaystackWebhookController;
 use App\Http\Controllers\Api\V1\Payout\PayoutAccountController;
 use App\Http\Controllers\Api\V1\Profile\ProfileController;
@@ -107,6 +108,9 @@ Route::prefix('v1')->group(function (): void {
     Route::post('webhooks/paystack', PaystackWebhookController::class)
         ->middleware('paystack.signature')
         ->name('webhooks.paystack');
+
+    Route::get('payments/paystack/callback', PaystackCallbackController::class)
+        ->name('payments.paystack.callback');
 
     Route::prefix('admin')
         ->middleware(['auth:sanctum', 'active', 'staff'])

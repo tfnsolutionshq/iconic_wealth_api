@@ -32,6 +32,7 @@ class SavingsContribution extends Model
         'status',
         'gateway_reference',
         'confirmed_at',
+        'failure_reason',
     ];
 
     /**

@@ -10,6 +10,7 @@ use App\Exceptions\PaymentVerificationFailedException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Route;
 
 /**
  * Thin client around the Paystack Transactions API.
@@ -29,12 +30,13 @@ final class PaystackService
         try {
             $response = Http::withToken($this->secretKey())
                 ->acceptJson()
-                ->post($this->baseUrl().'/transaction/initialize', [
+                ->post($this->baseUrl().'/transaction/initialize', array_filter([
                     'email' => $email,
                     'reference' => $reference,
                     'amount' => self::toSubunit($amount),
                     'currency' => 'NGN',
-                ]);
+                    'callback_url' => $this->callbackUrl(),
+                ]));
         } catch (ConnectionException) {
             throw new PaymentInitializationFailedException(
                 'The payment gateway is currently unreachable. Please try again.'
@@ -218,5 +220,16 @@ final class PaystackService
     private function baseUrl(): string
     {
         return rtrim((string) config('services.paystack.base_url', 'https://api.paystack.co'), '/');
+    }
+
+    private function callbackUrl(): ?string
+    {
+        if (Route::has('payments.paystack.callback')) {
+            return route('payments.paystack.callback');
+        }
+
+        $configured = config('services.paystack.callback_url');
+
+        return is_string($configured) && $configured !== '' ? $configured : null;
     }
 }

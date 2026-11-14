@@ -402,4 +402,105 @@ class PaystackPaymentTest extends TestCase
 
         $this->assertSame('pending', $contribution->fresh()->status->value);
     }
+
+    public function test_initialize_sends_backend_callback_url(): void
+    {
+        $member = $this->memberWithTarget('15000');
+
+        $this->authed($member)
+            ->postJson(self::CONTRIBUTIONS, ['amount' => 15100])
+            ->assertStatus(201);
+
+        Http::assertSent(function (HttpRequest $request): bool {
+            if (! str_contains($request->url(), '/transaction/initialize')) {
+                return false;
+            }
+
+            return $request->data()['callback_url'] === route('payments.paystack.callback');
+        });
+    }
+
+    public function test_callback_verifies_and_confirms_pending_contribution_before_redirecting_to_frontend(): void
+    {
+        config(['services.paystack.callback_url' => 'http://localhost:5173/member/contribute/result']);
+
+        $member = $this->memberWithTarget('15000');
+        $contribution = $this->pendingContribution($member, '15100');
+
+        $response = $this->get('/api/v1/payments/paystack/callback?trxref='.$contribution->reference.'&reference='.$contribution->reference);
+
+        $response->assertRedirect('http://localhost:5173/member/contribute/result?trxref='.$contribution->reference.'&reference='.$contribution->reference);
+
+        $contribution->refresh();
+
+        $this->assertSame('confirmed', $contribution->status->value);
+        $this->assertNotNull($contribution->confirmed_at);
+        $this->assertSame('15000.00', $member->savingsMonths()->firstOrFail()->savedAmount());
+    }
+
+    public function test_callback_is_idempotent_when_contribution_already_confirmed(): void
+    {
+        config(['services.paystack.callback_url' => 'http://localhost:5173/member/contribute/result']);
+
+        $member = $this->memberWithTarget('15000');
+        $contribution = $this->pendingContribution($member, '15100');
+
+        $url = '/api/v1/payments/paystack/callback?trxref='.$contribution->reference.'&reference='.$contribution->reference;
+
+        $this->get($url)->assertRedirect();
+        $this->get($url)->assertRedirect();
+
+        $this->assertSame('15000.00', $member->savingsMonths()->firstOrFail()->savedAmount());
+        $this->assertSame(1, $member->savingsContributions()->where('status', 'confirmed')->count());
+    }
+
+    public function test_callback_marks_failed_transaction_as_failed_and_redirects(): void
+    {
+        config(['services.paystack.callback_url' => 'http://localhost:5173/member/contribute/result']);
+
+        $this->fakePaystack([
+            'api.paystack.co/transaction/verify/*' => Http::response([
+                'status' => true,
+                'data' => [
+                    'reference' => 'IWH-SAV-FAILED',
+                    'status' => 'failed',
+                    'amount' => 1510000,
+                ],
+            ], 200),
+        ]);
+
+        $member = $this->memberWithTarget('15000');
+        $contribution = $this->pendingContribution($member, '15100');
+
+        $this->get('/api/v1/payments/paystack/callback?trxref='.$contribution->reference.'&reference='.$contribution->reference)
+            ->assertRedirect('http://localhost:5173/member/contribute/result?trxref='.$contribution->reference.'&reference='.$contribution->reference);
+
+        $this->assertSame('failed', $contribution->fresh()->status->value);
+        $this->assertSame('0.00', $member->savingsMonths()->firstOrFail()->savedAmount());
+    }
+
+    public function test_callback_does_not_confirm_when_amount_mismatches(): void
+    {
+        config(['services.paystack.callback_url' => 'http://localhost:5173/member/contribute/result']);
+
+        $this->fakePaystack([
+            'api.paystack.co/transaction/verify/*' => Http::response([
+                'status' => true,
+                'data' => [
+                    'reference' => 'IWH-SAV-TAMPERED',
+                    'status' => 'success',
+                    'amount' => 10000, // 100 NGN instead of 15,100 NGN
+                ],
+            ], 200),
+        ]);
+
+        $member = $this->memberWithTarget('15000');
+        $contribution = $this->pendingContribution($member, '15100');
+
+        $this->get('/api/v1/payments/paystack/callback?trxref='.$contribution->reference.'&reference='.$contribution->reference)
+            ->assertRedirect('http://localhost:5173/member/contribute/result?trxref='.$contribution->reference.'&reference='.$contribution->reference);
+
+        $this->assertSame('pending', $contribution->fresh()->status->value);
+        $this->assertSame('0.00', $member->savingsMonths()->firstOrFail()->savedAmount());
+    }
 }
