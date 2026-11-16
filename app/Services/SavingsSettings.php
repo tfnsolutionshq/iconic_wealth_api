@@ -18,7 +18,7 @@ final class SavingsSettings
     {
         $value = SavingsSetting::query()->where('rule', $rule->value)->value('value');
 
-        return is_string($value) ? $value : $rule->default();
+        return is_string($value) && $value !== '' ? $value : $rule->default();
     }
 
     public function minimumPerPayment(): string

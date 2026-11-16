@@ -10,20 +10,23 @@ use App\Enums\SavingsMonthStatus;
 use App\Models\SavingsMonth;
 use App\Services\AuditLogger;
 use App\Services\SavingsPeriodResolver;
+use App\Services\SavingsSettings;
 use App\Support\SavingsCycle;
 use DateTimeInterface;
 
 /**
  * Closes every savings month whose deadline has passed.
  *
- * A month whose target was reached is locked; a month whose target was missed
- * is closed as defaulted. Mid-year joiners are protected on catch-up months.
+ * A month that has saved at least the global minimum (e.g. 10,000) is locked;
+ * a month below the global minimum is closed as defaulted unless it is a
+ * protected catch-up month for a mid-year joiner.
  */
 final class AutoLockSavingsMonthsAction
 {
     public function __construct(
         private readonly AuditLogger $auditLogger,
         private readonly SavingsPeriodResolver $periods,
+        private readonly SavingsSettings $settings,
     ) {
     }
 
@@ -36,6 +39,7 @@ final class AutoLockSavingsMonthsAction
 
         [$year, $month] = SavingsCycle::lastLockablePeriod($now);
         $cutoffKey = SavingsCycle::periodKey($year, $month);
+        $globalMinimum = $this->settings->minimumPerPayment();
 
         $months = SavingsMonth::query()
             ->active()
@@ -54,14 +58,14 @@ final class AutoLockSavingsMonthsAction
         $defaulted = 0;
 
         foreach ($months as $savingsMonth) {
-            if ($savingsMonth->targetMet()) {
+            if ($savingsMonth->minimumMet($globalMinimum)) {
                 $status = SavingsMonthStatus::LOCKED;
-            } elseif ($savingsMonth->member !== null && $this->periods->isCatchUpMonth(
+            } elseif ($savingsMonth->member !== null && $this->periods->isProtectedFromDefault(
                 $savingsMonth->member,
                 (int) $savingsMonth->year,
                 (int) $savingsMonth->month
             )) {
-                // Catch-up months are protected from 5th-of-the-month auto-defaulting
+                // Unmet catch-up months are protected from 5th-of-the-month auto-defaulting
                 continue;
             } else {
                 $status = SavingsMonthStatus::DEFAULTED;

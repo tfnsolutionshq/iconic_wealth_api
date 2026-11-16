@@ -9,22 +9,25 @@ use App\Enums\SavingsMonthStatus;
 use App\Exceptions\SavingsMonthNotLockableException;
 use App\Exceptions\SavingsMonthNotFoundException;
 use App\Exceptions\SavingsTargetNotMetException;
-use App\Exceptions\SavingsTargetRequiredException;
 use App\Models\SavingsMonth;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\SavingsPeriodResolver;
+use App\Services\SavingsSettings;
 
 /**
  * Closes one of the member's savings months early.
  *
- * A month can only be locked once its target has been reached; a month whose
- * deadline passes without the target met is closed automatically as defaulted
- * instead.
+ * Personal targets are goals; a month can be locked anytime as long as the
+ * member has saved at least the global minimum target (e.g. 10,000).
+ * Catch-up months cannot be locked manually—they auto-lock upon payment.
  */
 final class LockSavingsMonthAction
 {
     public function __construct(
         private readonly AuditLogger $auditLogger,
+        private readonly SavingsSettings $settings,
+        private readonly SavingsPeriodResolver $periods,
     ) {
     }
 
@@ -38,12 +41,16 @@ final class LockSavingsMonthAction
             throw new SavingsMonthNotLockableException();
         }
 
-        if ($month->target_amount === null) {
-            throw new SavingsTargetRequiredException();
+        if ($this->periods->isCatchUpMonth($member, (int) $month->year, (int) $month->month)) {
+            throw new SavingsMonthNotLockableException(
+                'Catch-up months are locked automatically upon payment and cannot be locked manually.'
+            );
         }
 
-        if (! $month->targetMet()) {
-            throw new SavingsTargetNotMetException((string) $month->target_amount, $month->savedAmount());
+        $globalMinimum = $this->settings->minimumPerPayment();
+
+        if (! $month->minimumMet($globalMinimum)) {
+            throw new SavingsTargetNotMetException($globalMinimum, $month->savedAmount());
         }
 
         $month->forceFill([
@@ -54,7 +61,8 @@ final class LockSavingsMonthAction
 
         $this->auditLogger->log($member, 'savings.month.locked', $month, [
             'period' => $month->period,
-            'target_amount' => (string) $month->target_amount,
+            'target_amount' => $month->target_amount === null ? null : (string) $month->target_amount,
+            'global_minimum' => $globalMinimum,
             'saved_amount' => $month->savedAmount(),
         ]);
 

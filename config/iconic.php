@@ -48,6 +48,10 @@ return [
         'registration_token_ttl_minutes' => 60,
     ],
 
+    'savings' => [
+        'default_minimum_amount' => env('SAVINGS_DEFAULT_MINIMUM_AMOUNT', '10000.00'),
+    ],
+
     'super_admin' => [
         'first_name' => env('SUPER_ADMIN_FIRST_NAME', 'Super'),
         'last_name' => env('SUPER_ADMIN_LAST_NAME', 'Admin'),

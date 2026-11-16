@@ -361,23 +361,46 @@ class SavingsAccountTest extends TestCase
         $this->authed($member)
             ->postJson(self::CONTRIBUTIONS.'/'.$second->reference.'/verify')
             ->assertOk()
-            ->assertJsonPath('data.savings_month.period', '2026-02')
-            ->assertJsonPath('data.savings_month.saved_amount', '4900.00');
-
-        // Total saved across the account reflects both contributions (15,000 + 4,900)
-        $summary = $this->authed($member)->getJson(self::SUMMARY)->assertOk();
-        $this->assertSame('19900.00', $summary->json('data.summary.total_saved'));
+            ->assertJsonPath('data.target_met', true)
+            ->assertJsonPath('data.savings_month.period', '2026-01')
+            ->assertJsonPath('data.savings_month.status', 'open')
+            ->assertJsonPath('data.savings_month.saved_amount', '19900.00');
     }
 
-    public function test_contribution_requires_an_open_target(): void
+    public function test_member_can_contribute_without_setting_a_personal_target(): void
     {
-        $this->setNow('2026-06-10 09:00:00');
-        $member = $this->member();
+        $this->setNow('2026-01-10 09:00:00');
+        $member = $this->member('2026-01-05 09:00:00');
 
         $this->authed($member)
-            ->postJson(self::CONTRIBUTIONS, ['amount' => 20000])
-            ->assertStatus(422)
-            ->assertJsonPath('errors.code.0', 'savings_target_required');
+            ->postJson(self::CONTRIBUTIONS, ['amount' => 5000])
+            ->assertStatus(201)
+            ->assertJsonPath('data.contribution.net_amount', '4900.00')
+            ->assertJsonPath('data.savings_month.period', '2026-01')
+            ->assertJsonPath('data.savings_month.target_amount', null)
+            ->assertJsonPath('data.savings_month.status', 'open');
+    }
+
+    public function test_member_can_update_target_forward_and_backward(): void
+    {
+        $member = $this->memberWithTarget('20000');
+
+        // Save 25,000 net into the open month
+        $this->confirm($member, $this->contribute($member, '25100'));
+
+        // Forward update (20k -> 50k)
+        $this->authed($member)
+            ->postJson(self::TARGET, ['target_amount' => 50000])
+            ->assertOk()
+            ->assertJsonPath('data.target_amount', '50000.00')
+            ->assertJsonPath('data.target_met', false);
+
+        // Backward update below saved amount (50k -> 15k, still >= global 10k min)
+        $this->authed($member)
+            ->postJson(self::TARGET, ['target_amount' => 15000])
+            ->assertOk()
+            ->assertJsonPath('data.target_amount', '15000.00')
+            ->assertJsonPath('data.target_met', true);
     }
 
     public function test_contribution_not_exceeding_the_platform_charge_is_rejected(): void
@@ -444,16 +467,38 @@ class SavingsAccountTest extends TestCase
             ->assertJsonPath('errors.code.0', 'savings_target_not_met');
     }
 
-    public function test_month_without_a_target_cannot_be_locked(): void
+    public function test_month_without_a_target_compares_against_global_minimum_on_lock(): void
     {
         $this->setNow('2026-06-10 09:00:00');
-        $member = $this->member();
+        $member = $this->member('2026-01-05 09:00:00');
         $month = $this->openMonth($member, 2026, 6, null);
 
         $this->authed($member)
             ->postJson(self::MONTHS.'/'.$month->id.'/lock')
             ->assertStatus(422)
-            ->assertJsonPath('errors.code.0', 'savings_target_required');
+            ->assertJsonPath('errors.code.0', 'savings_target_not_met');
+
+        // Crediting >= 10,000 global minimum lets member lock even without personal target
+        $this->credit($member, $month, '10000');
+
+        $this->authed($member)
+            ->postJson(self::MONTHS.'/'.$month->id.'/lock')
+            ->assertOk()
+            ->assertJsonPath('data.status', 'locked');
+    }
+
+    public function test_member_can_lock_month_once_global_minimum_is_saved_even_if_personal_goal_is_higher(): void
+    {
+        $member = $this->memberWithTarget('50000');
+        $monthId = $member->savingsMonths()->firstOrFail()->id;
+
+        $this->confirm($member, $this->contribute($member, '10100'));
+
+        $this->authed($member)
+            ->postJson(self::MONTHS.'/'.$monthId.'/lock')
+            ->assertOk()
+            ->assertJsonPath('data.status', 'locked')
+            ->assertJsonPath('data.saved_amount', '10000.00');
     }
 
     public function test_a_member_cannot_lock_another_members_month(): void
@@ -560,15 +605,11 @@ class SavingsAccountTest extends TestCase
             'lock_type' => 'auto',
         ]);
 
+        // Next payment automatically opens February without requiring target setup
         $this->authed($member)
             ->postJson(self::CONTRIBUTIONS, ['amount' => 20000])
-            ->assertStatus(422)
-            ->assertJsonPath('errors.code.0', 'savings_target_required');
-
-        $this->authed($member)
-            ->postJson(self::TARGET, ['target_amount' => 20000])
-            ->assertOk()
-            ->assertJsonPath('data.period', '2026-02');
+            ->assertStatus(201)
+            ->assertJsonPath('data.savings_month.period', '2026-02');
     }
 
     public function test_auto_lock_locks_met_months_and_defaults_unmet_months(): void
@@ -610,7 +651,7 @@ class SavingsAccountTest extends TestCase
     // Mid-year joining cut-off
     // ---------------------------------------------------------------------
 
-    public function test_member_approved_after_the_cutoff_starts_saving_the_following_january(): void
+    public function test_member_approved_late_in_year_still_starts_mandatory_catch_up_in_current_year(): void
     {
         $this->setNow('2026-10-20 09:00:00');
         $member = $this->member('2026-10-01 09:00:00');
@@ -618,8 +659,21 @@ class SavingsAccountTest extends TestCase
         $this->authed($member)
             ->postJson(self::TARGET, ['target_amount' => 20000])
             ->assertOk()
-            ->assertJsonPath('data.period', '2027-01')
+            ->assertJsonPath('data.period', '2026-01')
             ->assertJsonPath('data.month_name', 'January');
+    }
+
+    public function test_member_cannot_save_into_next_year_while_in_current_year(): void
+    {
+        $this->setNow('2026-11-15 09:00:00');
+        $member = $this->member('2026-01-05 09:00:00');
+        $nov = $this->openMonth($member, 2026, 11, '10000');
+        $nov->forceFill(['status' => SavingsMonthStatus::LOCKED, 'locked_at' => now()])->save();
+
+        $this->authed($member)
+            ->postJson(self::CONTRIBUTIONS, ['amount' => 10100])
+            ->assertStatus(422)
+            ->assertJsonPath('errors.code.0', 'savings_cycle_not_started');
     }
 
     public function test_member_approved_on_or_before_the_cutoff_starts_saving_from_the_cycle_start(): void

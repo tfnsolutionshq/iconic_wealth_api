@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Api\V1\Savings;
 
+use App\Enums\SavingsRule;
+use App\Models\SavingsSetting;
 use App\Models\User;
+use App\Services\SavingsSettings;
 use App\Support\Roles;
 use Database\Seeders\RolePermissionSeeder;
 use Database\Seeders\SavingsSettingSeeder;
@@ -72,5 +75,26 @@ class SavingsSettingsTest extends TestCase
         $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($member))
             ->getJson('/api/v1/savings/settings')
             ->assertStatus(403);
+    }
+
+    public function test_minimum_per_payment_falls_back_to_env_config_when_not_set_by_admin(): void
+    {
+        SavingsSetting::query()->where('rule', SavingsRule::MINIMUM_PER_PAYMENT->value)->delete();
+
+        config(['iconic.savings.default_minimum_amount' => '12500']);
+
+        $this->assertSame('12500.00', app(SavingsSettings::class)->minimumPerPayment());
+
+        config(['iconic.savings.default_minimum_amount' => '10000.00']);
+
+        $this->assertSame('10000.00', app(SavingsSettings::class)->minimumPerPayment());
+
+        // When admin sets a value in DB, it overrides the env fallback
+        SavingsSetting::query()->create([
+            'rule' => SavingsRule::MINIMUM_PER_PAYMENT->value,
+            'value' => '25000.00',
+        ]);
+
+        $this->assertSame('25000.00', app(SavingsSettings::class)->minimumPerPayment());
     }
 }

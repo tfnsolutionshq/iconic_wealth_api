@@ -7,24 +7,25 @@ namespace App\Actions\Savings;
 use App\Contracts\Payments\PaymentGateway;
 use App\DataTransferObjects\Savings\SavingsContributionResult;
 use App\Enums\SavingsContributionStatus;
+use App\Enums\SavingsMonthStatus;
 use App\Exceptions\InvalidContributionAmountException;
-use App\Exceptions\SavingsTargetRequiredException;
+use App\Exceptions\SavingsCycleNotStartedException;
 use App\Models\SavingsContribution;
+use App\Models\SavingsMonth;
 use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\SavingsPeriodResolver;
 use App\Services\SavingsReferenceGenerator;
 use App\Services\SavingsSettings;
+use App\Support\SavingsCycle;
 use Illuminate\Support\Facades\DB;
 
 /**
  * Records a member's savings payment against their current savings month.
  *
- * The platform charge is deducted from the payment: a member paying 15,100
- * with a 100 charge is credited 15,000. Paystack returns a pending payment
- * instruction; the contribution is only confirmed — and the amount only
- * credited to the month — once the gateway confirms it through the webhook
- * or the verify endpoint.
+ * Setting a personal target is optional: members can contribute directly into
+ * their active or next sequential month without setting a target first.
+ * Catch-up months require a one-time net payment of at least the global minimum.
  */
 final class RecordSavingsContributionAction
 {
@@ -42,8 +43,15 @@ final class RecordSavingsContributionAction
     {
         $month = $this->periods->activeMonth($member);
 
-        if ($month === null || $month->target_amount === null) {
-            throw new SavingsTargetRequiredException();
+        if ($month === null) {
+            [$targetYear, $targetMonthNum] = $this->periods->startPeriod($member);
+        } else {
+            $targetYear = (int) $month->year;
+            $targetMonthNum = (int) $month->month;
+        }
+
+        if ($targetYear > (int) now()->format('Y')) {
+            throw new SavingsCycleNotStartedException($targetYear);
         }
 
         $charge = bcadd($this->settings->platformChargePerPayment(), '0', 2);
@@ -52,6 +60,17 @@ final class RecordSavingsContributionAction
 
         if (bccomp($net, '0', 2) <= 0) {
             throw new InvalidContributionAmountException($charge);
+        }
+
+        if ($this->periods->isCatchUpMonth($member, $targetYear, $targetMonthNum)) {
+            $globalMinimum = bcadd($this->settings->minimumPerPayment(), '0', 2);
+
+            if (bccomp($net, $globalMinimum, 2) < 0) {
+                throw new InvalidContributionAmountException(
+                    $charge,
+                    "Catch-up payments require at least {$globalMinimum} net (after the {$charge} platform charge)."
+                );
+            }
         }
 
         $reference = $this->references->generate();
@@ -64,6 +83,8 @@ final class RecordSavingsContributionAction
         $contribution = DB::transaction(function () use (
             $member,
             $month,
+            $targetYear,
+            $targetMonthNum,
             $gross,
             $charge,
             $net,
@@ -72,6 +93,24 @@ final class RecordSavingsContributionAction
             $result,
             $status
         ): SavingsContribution {
+            if ($month === null) {
+                $month = SavingsMonth::query()->firstOrCreate(
+                    [
+                        'member_id' => $member->getKey(),
+                        'year' => $targetYear,
+                        'month' => $targetMonthNum,
+                    ],
+                    [
+                        'period' => SavingsCycle::periodKey($targetYear, $targetMonthNum),
+                        'target_amount' => null,
+                        'status' => SavingsMonthStatus::OPEN,
+                        'target_set_at' => null,
+                    ]
+                );
+            } elseif ($month->status === SavingsMonthStatus::AWAITING_TARGET) {
+                $month->forceFill(['status' => SavingsMonthStatus::OPEN])->save();
+            }
+
             $contribution = SavingsContribution::query()->create([
                 'member_id' => $member->getKey(),
                 'savings_month_id' => $month->getKey(),

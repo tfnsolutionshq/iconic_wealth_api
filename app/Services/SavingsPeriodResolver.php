@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Enums\SavingsMonthStatus;
 use App\Models\SavingsMonth;
 use App\Models\User;
 use App\Support\SavingsCycle;
@@ -36,15 +37,15 @@ final class SavingsPeriodResolver
     /**
      * The period a newly created savings month should cover.
      *
-     * Every member begins saving from Month 1 (January) of the cycle year.
+     * Every member begins saving from Month 1 (January) of the current year.
      * Subsequent months advance sequentially (Month 1 -> Month 2 -> ...).
-     * Members approved after the mid-year cutoff start January of the next year.
      *
      * @return array{0: int, 1: int} [year, month]
      */
     public function startPeriod(User $member, ?DateTimeInterface $now = null): array
     {
         $now ??= now();
+        $firstOfCurrentYear = [(int) $now->format('Y'), SavingsCycle::FIRST_MONTH];
 
         $latest = $member->savingsMonths()
             ->orderByDesc('year')
@@ -52,12 +53,12 @@ final class SavingsPeriodResolver
             ->first();
 
         if ($latest === null) {
-            $cutoff = $this->cutoffPeriod($member, $now);
-
-            return $cutoff ?? [(int) $now->format('Y'), SavingsCycle::FIRST_MONTH];
+            return $firstOfCurrentYear;
         }
 
-        return SavingsCycle::nextPeriod((int) $latest->year, (int) $latest->month);
+        $afterLatest = SavingsCycle::nextPeriod((int) $latest->year, (int) $latest->month);
+
+        return SavingsCycle::laterPeriod($firstOfCurrentYear, $afterLatest);
     }
 
     /**
@@ -76,12 +77,8 @@ final class SavingsPeriodResolver
     }
 
     /**
-     * Determines whether a specific month is currently protected as a catch-up month.
-     *
-     * A month is a catch-up month if:
-     * 1. The member joined mid-year in that cycle year ($approvedMonth > 1).
-     * 2. The member has not yet caught up through their approved month
-     *    (or this month is strictly prior to their approved month).
+     * Whether a specific month is a mandatory catch-up month (strictly prior
+     * to the member's approval month in that cycle year).
      */
     public function isCatchUpMonth(User $member, int $year, int $month): bool
     {
@@ -91,38 +88,35 @@ final class SavingsPeriodResolver
 
         $approvedMonth = (int) $member->approved_at->format('n');
 
-        if ($month < $approvedMonth) {
+        return $month < $approvedMonth;
+    }
+
+    /**
+     * Whether a month is protected from 5th-of-the-month auto-defaulting.
+     *
+     * Catch-up months (< approved_month) are always protected while unmet, and
+     * the approval month itself is protected while earlier catch-up months remain unlocked.
+     */
+    public function isProtectedFromDefault(User $member, int $year, int $month): bool
+    {
+        if ($this->isCatchUpMonth($member, $year, $month)) {
             return true;
         }
+
+        if (! $this->isMidYearJoiner($member, $year)) {
+            return false;
+        }
+
+        $approvedMonth = (int) $member->approved_at->format('n');
 
         if ($month === $approvedMonth) {
             return $member->savingsMonths()
                 ->where('year', $year)
                 ->where('month', '<', $approvedMonth)
-                ->where('status', '!=', \App\Enums\SavingsMonthStatus::LOCKED->value)
+                ->where('status', '!=', SavingsMonthStatus::LOCKED->value)
                 ->exists();
         }
 
         return false;
-    }
-
-    /**
-     * The month a member approved after the mid-year cut-off begins saving.
-     *
-     * @return array{0: int, 1: int}|null [year, month]
-     */
-    private function cutoffPeriod(User $member, ?DateTimeInterface $now = null): ?array
-    {
-        $approvedAt = $member->approved_at ?? $now;
-
-        if ($approvedAt === null) {
-            return null;
-        }
-
-        if ((int) $approvedAt->format('n') <= $this->settings->midYearCutoffMonth()) {
-            return null;
-        }
-
-        return [(int) $approvedAt->format('Y') + 1, SavingsCycle::FIRST_MONTH];
     }
 }

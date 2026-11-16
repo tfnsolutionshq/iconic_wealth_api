@@ -123,7 +123,7 @@ class SavingsAccountController extends Controller
             // After member started but no row yet — upcoming or missed
             $deadline = SavingsCycle::deadline($year, $m);
             $isPast = $deadline->isPast();
-            $isCatchUp = $periods->isCatchUpMonth($member, $year, $m);
+            $isCatchUp = $periods->isProtectedFromDefault($member, $year, $m);
 
             $status = ($isPast && ! $isCatchUp)
                 ? SavingsMonthStatus::DEFAULTED
@@ -331,6 +331,10 @@ class SavingsAccountController extends Controller
         }
 
         [$year, $month] = $periods->startPeriod($member);
+
+        if ($year > (int) now()->format('Y')) {
+            return null;
+        }
 
         return [
             'year' => $year,

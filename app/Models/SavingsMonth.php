@@ -7,6 +7,7 @@ namespace App\Models;
 use App\Enums\SavingsContributionStatus;
 use App\Enums\SavingsLockType;
 use App\Enums\SavingsMonthStatus;
+use App\Services\SavingsSettings;
 use App\Support\SavingsCycle;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
@@ -93,33 +94,47 @@ class SavingsMonth extends Model
         return bcadd((string) $sum, '0', 2);
     }
 
-    public function remainingAmount(): string
+    /**
+     * The personal goal if set, otherwise the platform global minimum target.
+     */
+    public function effectiveGoal(?string $globalMinimum = null): string
     {
-        if ($this->target_amount === null) {
-            return '0.00';
+        if ($this->target_amount !== null) {
+            return bcadd((string) $this->target_amount, '0', 2);
         }
 
-        $remaining = bcsub($this->target_amount, $this->savedAmount(), 2);
+        $fallback = $globalMinimum ?? app(SavingsSettings::class)->minimumPerPayment();
+
+        return bcadd($fallback, '0', 2);
+    }
+
+    public function minimumMet(string $globalMinimum): bool
+    {
+        return bccomp($this->savedAmount(), bcadd($globalMinimum, '0', 2), 2) >= 0;
+    }
+
+    public function remainingAmount(?string $globalMinimum = null): string
+    {
+        $goal = $this->effectiveGoal($globalMinimum);
+        $remaining = bcsub($goal, $this->savedAmount(), 2);
 
         return bccomp($remaining, '0', 2) > 0 ? $remaining : '0.00';
     }
 
-    public function targetMet(): bool
+    public function targetMet(?string $globalMinimum = null): bool
     {
-        if ($this->target_amount === null) {
-            return false;
-        }
-
-        return bccomp($this->savedAmount(), $this->target_amount, 2) >= 0;
+        return bccomp($this->savedAmount(), $this->effectiveGoal($globalMinimum), 2) >= 0;
     }
 
-    public function progressPercentage(): ?float
+    public function progressPercentage(?string $globalMinimum = null): ?float
     {
-        if ($this->target_amount === null || bccomp($this->target_amount, '0', 2) <= 0) {
+        $goal = $this->effectiveGoal($globalMinimum);
+
+        if (bccomp($goal, '0', 2) <= 0) {
             return null;
         }
 
-        return round((float) bcdiv($this->savedAmount(), $this->target_amount, 4) * 100, 2);
+        return round((float) bcdiv($this->savedAmount(), $goal, 4) * 100, 2);
     }
 
     public function deadline(): Carbon

@@ -46,7 +46,7 @@ final class SetSavingsTargetAction
             if ($month === null) {
                 [$startYear] = $this->periods->startPeriod($member);
 
-                if ($startYear > (int) now()->format('Y') + 1) {
+                if ($startYear > (int) now()->format('Y')) {
                     throw new SavingsCycleNotStartedException($startYear);
                 }
 
@@ -81,12 +81,6 @@ final class SetSavingsTargetAction
 
     private function updateTarget(User $member, SavingsMonth $month, string $target): SavingsMonth
     {
-        $saved = $month->savedAmount();
-
-        if (bccomp($target, $saved, 2) < 0) {
-            throw new InvalidSavingsTargetException($saved, alreadySaved: true);
-        }
-
         $previous = $month->target_amount;
 
         $month->forceFill([

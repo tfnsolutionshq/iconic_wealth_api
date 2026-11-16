@@ -72,11 +72,21 @@ enum SavingsRule: string
     public function default(): string
     {
         return match ($this) {
-            self::MINIMUM_PER_PAYMENT => '10000.00',
+            self::MINIMUM_PER_PAYMENT => $this->defaultMinimumAmount(),
             self::MID_YEAR_JOINING_CUTOFF => 'September',
             self::PAYOUT_DATE => '2027-12-14',
             self::PLATFORM_CHARGE_PER_PAYMENT => '100.00',
         };
+    }
+
+    private function defaultMinimumAmount(): string
+    {
+        $configured = config('iconic.savings.default_minimum_amount', '10000.00');
+        $value = is_numeric($configured) && bccomp((string) $configured, '0', 2) > 0
+            ? (string) $configured
+            : '10000.00';
+
+        return bcadd($value, '0', 2);
     }
 
     /**
