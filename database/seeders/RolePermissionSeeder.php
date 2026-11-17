@@ -44,6 +44,9 @@ class RolePermissionSeeder extends Seeder
                 Permissions::WALLET_MANAGE_WITHDRAWALS,
                 Permissions::NOTIFICATION_SETTINGS_VIEW,
                 Permissions::NOTIFICATION_SETTINGS_UPDATE,
+                Permissions::NOTIFICATIONS_ANNOUNCE,
+                Permissions::ANNOUNCEMENTS_VIEW_ANY,
+                Permissions::ANNOUNCEMENTS_DELETE,
             ],
             Roles::FINANCE => [
                 ...Permissions::memberReadOnly(),

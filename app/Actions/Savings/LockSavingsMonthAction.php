@@ -12,6 +12,7 @@ use App\Exceptions\SavingsTargetNotMetException;
 use App\Models\SavingsMonth;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\InAppNotifier;
 use App\Services\SavingsPeriodResolver;
 use App\Services\SavingsSettings;
 
@@ -28,6 +29,7 @@ final class LockSavingsMonthAction
         private readonly AuditLogger $auditLogger,
         private readonly SavingsSettings $settings,
         private readonly SavingsPeriodResolver $periods,
+        private readonly InAppNotifier $notifier,
     ) {
     }
 
@@ -65,6 +67,22 @@ final class LockSavingsMonthAction
             'global_minimum' => $globalMinimum,
             'saved_amount' => $month->savedAmount(),
         ]);
+
+        $monthName = $month->monthName();
+        $formattedSaved = InAppNotifier::formatNaira($month->savedAmount());
+
+        $this->notifier->notify(
+            recipient: $member,
+            event: 'savings_month_locked',
+            category: 'savings',
+            title: "{$monthName} savings locked",
+            message: "Your {$monthName} savings of {$formattedSaved} has been locked.",
+            data: [
+                'savings_month_id' => $month->id,
+                'period' => $month->period,
+                'saved_amount' => $month->savedAmount(),
+            ],
+        );
 
         return $month->refresh();
     }

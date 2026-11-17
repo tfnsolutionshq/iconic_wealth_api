@@ -128,6 +128,11 @@ class User extends Authenticatable
         return $this->hasMany(AuditLog::class, 'actor_id');
     }
 
+    public function inAppNotifications(): HasMany
+    {
+        return $this->hasMany(InAppNotification::class);
+    }
+
     public function savingsMonths(): HasMany
     {
         return $this->hasMany(SavingsMonth::class, 'member_id');

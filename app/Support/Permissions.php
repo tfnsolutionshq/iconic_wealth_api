@@ -80,6 +80,16 @@ final class Permissions
 
     public const NOTIFICATION_SETTINGS_UPDATE = 'notification-settings:update';
 
+    public const NOTIFICATIONS_VIEW_OWN = 'notifications:view-own';
+
+    public const NOTIFICATIONS_MANAGE_OWN = 'notifications:manage-own';
+
+    public const NOTIFICATIONS_ANNOUNCE = 'notifications:announce';
+
+    public const ANNOUNCEMENTS_VIEW_ANY = 'announcements:view-any';
+
+    public const ANNOUNCEMENTS_DELETE = 'announcements:delete';
+
     public const TESTIMONIALS_VIEW_ANY = 'testimonials:view-any';
 
     public const TESTIMONIALS_CREATE = 'testimonials:create';
@@ -125,6 +135,11 @@ final class Permissions
             self::AUDIT_LOGS_VIEW_ANY,
             self::NOTIFICATION_SETTINGS_VIEW,
             self::NOTIFICATION_SETTINGS_UPDATE,
+            self::NOTIFICATIONS_VIEW_OWN,
+            self::NOTIFICATIONS_MANAGE_OWN,
+            self::NOTIFICATIONS_ANNOUNCE,
+            self::ANNOUNCEMENTS_VIEW_ANY,
+            self::ANNOUNCEMENTS_DELETE,
             self::TESTIMONIALS_VIEW_ANY,
             self::TESTIMONIALS_CREATE,
             self::TESTIMONIALS_UPDATE,
@@ -144,6 +159,8 @@ final class Permissions
         return [
             self::PROFILE_UPDATE,
             self::PROFILE_CHANGE_PASSWORD,
+            self::NOTIFICATIONS_VIEW_OWN,
+            self::NOTIFICATIONS_MANAGE_OWN,
         ];
     }
 

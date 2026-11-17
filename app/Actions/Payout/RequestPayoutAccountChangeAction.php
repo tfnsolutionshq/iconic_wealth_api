@@ -13,6 +13,7 @@ use App\Models\PayoutBankAccount;
 use App\Models\PayoutBankAccountChangeRequest;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\InAppNotifier;
 use App\Services\PaystackService;
 use Illuminate\Support\Facades\DB;
 
@@ -21,6 +22,7 @@ final class RequestPayoutAccountChangeAction
     public function __construct(
         private readonly PaystackService $paystack,
         private readonly AuditLogger $auditLogger,
+        private readonly InAppNotifier $notifier,
     ) {
     }
 
@@ -79,6 +81,15 @@ final class RequestPayoutAccountChangeAction
                 'new_bank_name' => $bankName,
                 'reason' => $data->reason,
             ]);
+
+            $this->notifier->notify(
+                recipient: $member,
+                event: 'payout_account_change_requested',
+                category: 'payout',
+                title: 'Payout account change requested',
+                message: "Your request to update your payout account to {$bankName} has been submitted for review.",
+                data: ['change_request_id' => $changeRequest->id],
+            );
 
             return $changeRequest;
         });

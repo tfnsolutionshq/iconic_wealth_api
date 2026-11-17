@@ -15,6 +15,7 @@ use App\Http\Controllers\Api\V1\Admin\SavingsDashboardController;
 use App\Http\Controllers\Api\V1\Admin\TransactionController;
 use App\Http\Controllers\Api\V1\Admin\WalletWithdrawalController;
 use App\Http\Controllers\Api\V1\Activity\ActivityController;
+use App\Http\Controllers\Api\V1\Admin\AnnouncementController;
 use App\Http\Controllers\Api\V1\Admin\MemberController;
 use App\Http\Controllers\Api\V1\Admin\NotificationSettingController;
 use App\Http\Controllers\Api\V1\Admin\PayoutAccountChangeRequestController as AdminPayoutAccountChangeRequestController;
@@ -22,6 +23,7 @@ use App\Http\Controllers\Api\V1\Admin\SavingsSettingChangeRequestController;
 use App\Http\Controllers\Api\V1\Admin\StaffController;
 use App\Http\Controllers\Api\V1\Auth\AuthController;
 use App\Http\Controllers\Api\V1\Auth\MemberRegistrationController;
+use App\Http\Controllers\Api\V1\Notifications\NotificationController;
 use App\Http\Controllers\Api\V1\Payments\PaystackCallbackController;
 use App\Http\Controllers\Api\V1\Payments\PaystackWebhookController;
 use App\Http\Controllers\Api\V1\Payout\PayoutAccountController;
@@ -84,6 +86,12 @@ Route::prefix('v1')->group(function (): void {
         });
 
         Route::get('activity', [ActivityController::class, 'index'])->name('activity.index');
+
+        Route::prefix('notifications')->group(function (): void {
+            Route::get('/', [NotificationController::class, 'index'])->name('notifications.index');
+            Route::post('read-all', [NotificationController::class, 'markAllAsRead'])->name('notifications.read-all');
+            Route::post('{notification}/read', [NotificationController::class, 'markAsRead'])->name('notifications.read');
+        });
 
         Route::prefix('wallet')->group(function (): void {
             Route::get('/', [WalletController::class, 'index'])->name('wallet.index');
@@ -165,6 +173,13 @@ Route::prefix('v1')->group(function (): void {
                 // reminder-days MUST be declared before the {event} wildcard route
                 Route::patch('reminder-days', [NotificationSettingController::class, 'updateReminderDays'])->name('admin.notification-settings.reminder-days');
                 Route::patch('{event}', [NotificationSettingController::class, 'updateSingle'])->name('admin.notification-settings.update-single');
+            });
+
+            Route::prefix('announcements')->group(function (): void {
+                Route::get('/', [AnnouncementController::class, 'index'])->name('admin.announcements.index');
+                Route::post('/', [AnnouncementController::class, 'store'])->name('admin.announcements.store');
+                Route::get('{announcement}', [AnnouncementController::class, 'show'])->name('admin.announcements.show');
+                Route::delete('{announcement}', [AnnouncementController::class, 'destroy'])->name('admin.announcements.destroy');
             });
 
             Route::get('savings-settings/change-requests', [SavingsSettingChangeRequestController::class, 'index'])

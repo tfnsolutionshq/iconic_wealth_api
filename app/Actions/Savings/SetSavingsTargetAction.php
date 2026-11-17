@@ -10,6 +10,7 @@ use App\Exceptions\SavingsCycleNotStartedException;
 use App\Models\SavingsMonth;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\InAppNotifier;
 use App\Services\SavingsPeriodResolver;
 use App\Services\SavingsSettings;
 use App\Support\SavingsCycle;
@@ -28,6 +29,7 @@ final class SetSavingsTargetAction
         private readonly SavingsPeriodResolver $periods,
         private readonly SavingsSettings $settings,
         private readonly AuditLogger $auditLogger,
+        private readonly InAppNotifier $notifier,
     ) {
     }
 
@@ -76,6 +78,22 @@ final class SetSavingsTargetAction
             'target_amount' => $target,
         ]);
 
+        $monthName = $month->monthName();
+        $formattedTarget = InAppNotifier::formatNaira($target);
+
+        $this->notifier->notify(
+            recipient: $member,
+            event: 'savings_target_set',
+            category: 'savings',
+            title: 'Savings goal set',
+            message: "Your {$monthName} savings goal has been set to {$formattedTarget}.",
+            data: [
+                'savings_month_id' => $month->id,
+                'period' => $month->period,
+                'target_amount' => $target,
+            ],
+        );
+
         return $month;
     }
 
@@ -94,6 +112,23 @@ final class SetSavingsTargetAction
             'previous_target' => $previous,
             'target_amount' => $target,
         ]);
+
+        $monthName = $month->monthName();
+        $formattedTarget = InAppNotifier::formatNaira($target);
+
+        $this->notifier->notify(
+            recipient: $member,
+            event: 'savings_target_updated',
+            category: 'savings',
+            title: 'Savings goal updated',
+            message: "Your {$monthName} savings goal has been updated to {$formattedTarget}.",
+            data: [
+                'savings_month_id' => $month->id,
+                'period' => $month->period,
+                'previous_target' => $previous,
+                'target_amount' => $target,
+            ],
+        );
 
         return $month;
     }

@@ -622,6 +622,8 @@ class InterestConfigController extends Controller
      */
     private function formatConfig(InterestConfig $c): array
     {
+        $progress = $this->stageProgress($c);
+
         return [
             'id'                   => $c->id,
             'year'                 => $c->year,
@@ -653,6 +655,9 @@ class InterestConfigController extends Controller
             'proportional_basis'   => $c->proportional_basis,
             'status'               => $c->status->value,
             'status_label'         => $c->status->label(),
+            'current_stage'        => $progress['current_stage'],
+            'completed_stages'     => $progress['completed_stages'],
+            'stages'               => $progress['stages'],
             'note'                 => $c->note,
             'calculation_run_at'   => $c->calculation_run_at?->toIso8601String(),
             'created_by'           => $c->createdBy ? ['id' => $c->createdBy->id, 'name' => $c->createdBy->full_name] : null,
@@ -671,20 +676,125 @@ class InterestConfigController extends Controller
     {
         $eligible  = $entries->filter(fn ($e) => in_array($e->status, [InterestEntryStatus::ELIGIBLE, InterestEntryStatus::EXCEPTION], true));
         $forfeited = $entries->filter(fn ($e) => $e->status === InterestEntryStatus::FORFEITED);
+        $progress  = $this->stageProgress($config);
 
         return [
-            'period'         => $config->savings_start->toDateString().' – '.$config->savings_end->toDateString(),
-            'rate_type'      => $config->rate_type ?? 'fixed',
-            'rate'           => $config->rate !== null ? (float) $config->rate : null,
-            'ranges'         => $config->ranges->map(fn (InterestConfigRange $r) => [
+            'period'           => $config->savings_start->toDateString().' – '.$config->savings_end->toDateString(),
+            'rate_type'        => $config->rate_type ?? 'fixed',
+            'rate'             => $config->rate !== null ? (float) $config->rate : null,
+            'ranges'           => $config->ranges->map(fn (InterestConfigRange $r) => [
                 'from_amount' => (float) $r->from_amount,
                 'to_amount'   => $r->to_amount !== null ? (float) $r->to_amount : null,
                 'rate'        => (float) $r->rate,
             ])->values()->all(),
-            'applies_to'     => $config->applies_to,
-            'eligible'       => $eligible->count(),
-            'forfeited'      => $forfeited->count(),
-            'total_interest' => round((float) $eligible->sum(fn ($e) => (float) $e->interest_amount), 2),
+            'applies_to'       => $config->applies_to,
+            'eligible'         => $eligible->count(),
+            'forfeited'        => $forfeited->count(),
+            'total_interest'   => round((float) $eligible->sum(fn ($e) => (float) $e->interest_amount), 2),
+            'current_stage'    => $progress['current_stage'],
+            'completed_stages' => $progress['completed_stages'],
+            'stages'           => $progress['stages'],
+        ];
+    }
+
+    /**
+     * Derives the completed and current workflow stages for an interest configuration.
+     *
+     * @return array{
+     *     current_stage: string,
+     *     completed_stages: list<string>,
+     *     stages: list<array{key: string, label: string, status: string, completed_at: ?string}>
+     * }
+     */
+    private function stageProgress(InterestConfig $config): array
+    {
+        $status = $config->status;
+
+        $isSubmittedOrLater = in_array($status, [
+            InterestConfigStatus::SUBMITTED,
+            InterestConfigStatus::APPROVED,
+            InterestConfigStatus::DISBURSING,
+            InterestConfigStatus::COMPLETED,
+        ], true);
+
+        $isApprovedOrLater = in_array($status, [
+            InterestConfigStatus::APPROVED,
+            InterestConfigStatus::DISBURSING,
+            InterestConfigStatus::COMPLETED,
+        ], true);
+
+        $isDisbursed = $status === InterestConfigStatus::COMPLETED;
+
+        // If submitted/approved/etc., calculation is implicitly done even if calculation_run_at was backfilled
+        $isCalculated = $config->calculation_run_at !== null || $isSubmittedOrLater;
+
+        $currentStage = match (true) {
+            $isDisbursed => 'completed',
+            $isApprovedOrLater => 'disburse',
+            $status === InterestConfigStatus::SUBMITTED => 'approve',
+            $isCalculated => 'submit',
+            default => 'calculate',
+        };
+
+        $definitions = [
+            [
+                'key'          => 'configure',
+                'label'        => 'Configure Rules',
+                'done'         => true,
+                'completed_at' => $config->created_at?->toIso8601String(),
+            ],
+            [
+                'key'          => 'calculate',
+                'label'        => 'Calculate Interest',
+                'done'         => $isCalculated,
+                'completed_at' => $config->calculation_run_at?->toIso8601String(),
+            ],
+            [
+                'key'          => 'submit',
+                'label'        => 'Submit for Approval',
+                'done'         => $isSubmittedOrLater,
+                'completed_at' => $isSubmittedOrLater ? $config->submitted_at?->toIso8601String() : null,
+            ],
+            [
+                'key'          => 'approve',
+                'label'        => 'Approve Configuration',
+                'done'         => $isApprovedOrLater,
+                'completed_at' => $isApprovedOrLater ? $config->reviewed_at?->toIso8601String() : null,
+            ],
+            [
+                'key'          => 'disburse',
+                'label'        => 'Disburse Payouts',
+                'done'         => $isDisbursed,
+                'completed_at' => $isDisbursed ? $config->updated_at?->toIso8601String() : null,
+            ],
+        ];
+
+        $stages = [];
+        $completedStages = [];
+
+        foreach ($definitions as $step) {
+            $stepStatus = match (true) {
+                $step['done'] => 'completed',
+                $step['key'] === $currentStage => 'current',
+                default => 'pending',
+            };
+
+            if ($step['done']) {
+                $completedStages[] = $step['key'];
+            }
+
+            $stages[] = [
+                'key'          => $step['key'],
+                'label'        => $step['label'],
+                'status'       => $stepStatus,
+                'completed_at' => $step['completed_at'],
+            ];
+        }
+
+        return [
+            'current_stage'    => $currentStage,
+            'completed_stages' => $completedStages,
+            'stages'           => $stages,
         ];
     }
 

@@ -4,15 +4,18 @@ declare(strict_types=1);
 
 namespace App\Actions\Wallet;
 
+use App\Enums\NotificationEvent;
 use App\Enums\WalletTransactionStatus;
 use App\Models\WalletTransaction;
 use App\Services\AuditLogger;
+use App\Services\InAppNotifier;
 use Illuminate\Support\Facades\DB;
 
 final class ConfirmWalletFundingAction
 {
     public function __construct(
         private readonly AuditLogger $auditLogger,
+        private readonly InAppNotifier $notifier,
     ) {
     }
 
@@ -39,6 +42,22 @@ final class ConfirmWalletFundingAction
                 'source' => $source,
             ]);
 
+            if ($transaction->member !== null) {
+                $formatted = InAppNotifier::formatNaira((string) $transaction->amount);
+                $this->notifier->notify(
+                    recipient: $transaction->member,
+                    event: NotificationEvent::PAYMENT_RECEIVED->value,
+                    category: 'wallet',
+                    title: 'Wallet funded',
+                    message: "{$formatted} added to your wallet.",
+                    data: [
+                        'reference' => $transaction->reference,
+                        'amount' => (string) $transaction->amount,
+                    ],
+                    settingEvent: NotificationEvent::PAYMENT_RECEIVED,
+                );
+            }
+
             return $transaction;
         });
     }
@@ -62,6 +81,22 @@ final class ConfirmWalletFundingAction
                 'amount' => $transaction->amount,
                 'source' => $source,
             ]);
+
+            if ($transaction->member !== null) {
+                $formatted = InAppNotifier::formatNaira((string) $transaction->amount);
+                $this->notifier->notify(
+                    recipient: $transaction->member,
+                    event: NotificationEvent::PAYMENT_FAILED->value,
+                    category: 'wallet',
+                    title: 'Wallet funding failed',
+                    message: "Your {$formatted} wallet top-up was not successful.",
+                    data: [
+                        'reference' => $transaction->reference,
+                        'amount' => (string) $transaction->amount,
+                    ],
+                    settingEvent: NotificationEvent::PAYMENT_FAILED,
+                );
+            }
 
             return $transaction;
         });

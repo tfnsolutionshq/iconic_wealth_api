@@ -11,6 +11,7 @@ use App\Models\User;
 use App\Models\Wallet;
 use App\Models\WalletTransaction;
 use App\Services\AuditLogger;
+use App\Services\InAppNotifier;
 use App\Services\WalletReferenceGenerator;
 use Illuminate\Support\Facades\DB;
 
@@ -19,6 +20,7 @@ final class RequestWithdrawalAction
     public function __construct(
         private readonly WalletReferenceGenerator $references,
         private readonly AuditLogger $auditLogger,
+        private readonly InAppNotifier $notifier,
     ) {
     }
 
@@ -50,6 +52,19 @@ final class RequestWithdrawalAction
                 'reference' => $transaction->reference,
                 'amount' => $amount,
             ]);
+
+            $formatted = InAppNotifier::formatNaira($amount);
+            $this->notifier->notify(
+                recipient: $member,
+                event: 'withdrawal_requested',
+                category: 'wallet',
+                title: 'Withdrawal requested',
+                message: "Your withdrawal request for {$formatted} has been submitted.",
+                data: [
+                    'reference' => $transaction->reference,
+                    'amount' => $amount,
+                ],
+            );
 
             return $transaction;
         });

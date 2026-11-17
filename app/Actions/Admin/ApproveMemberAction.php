@@ -8,6 +8,7 @@ use App\Enums\UserStatus;
 use App\Exceptions\RegistrationStepException;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\InAppNotifier;
 use App\Services\MemberIdGenerator;
 use Illuminate\Support\Facades\DB;
 
@@ -16,6 +17,7 @@ final class ApproveMemberAction
     public function __construct(
         private readonly MemberIdGenerator $memberIds,
         private readonly AuditLogger $auditLogger,
+        private readonly InAppNotifier $notifier,
     ) {
     }
 
@@ -50,7 +52,18 @@ final class ApproveMemberAction
                 payload: ['member_id' => $member->member_id],
             );
 
-            return $member->fresh();
+            $fresh = $member->fresh();
+
+            $this->notifier->notify(
+                recipient: $fresh,
+                event: 'member_approved',
+                category: 'account',
+                title: 'Membership approved',
+                message: 'Your Iconic Wealth Hub account has been approved. You can now start saving.',
+                data: ['member_id' => $fresh->member_id],
+            );
+
+            return $fresh;
         });
     }
 }

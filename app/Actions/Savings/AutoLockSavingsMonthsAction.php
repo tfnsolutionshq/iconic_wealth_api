@@ -9,6 +9,7 @@ use App\Enums\SavingsLockType;
 use App\Enums\SavingsMonthStatus;
 use App\Models\SavingsMonth;
 use App\Services\AuditLogger;
+use App\Services\InAppNotifier;
 use App\Services\SavingsPeriodResolver;
 use App\Services\SavingsSettings;
 use App\Support\SavingsCycle;
@@ -27,6 +28,7 @@ final class AutoLockSavingsMonthsAction
         private readonly AuditLogger $auditLogger,
         private readonly SavingsPeriodResolver $periods,
         private readonly SavingsSettings $settings,
+        private readonly InAppNotifier $notifier,
     ) {
     }
 
@@ -87,6 +89,40 @@ final class AutoLockSavingsMonthsAction
                     : (string) $savingsMonth->target_amount,
                 'saved_amount' => $savingsMonth->savedAmount(),
             ]);
+
+            if ($savingsMonth->member !== null) {
+                $monthName = $savingsMonth->monthName();
+                $saved = InAppNotifier::formatNaira($savingsMonth->savedAmount());
+
+                if ($status === SavingsMonthStatus::LOCKED) {
+                    $this->notifier->notify(
+                        recipient: $savingsMonth->member,
+                        event: 'savings_month_locked',
+                        category: 'savings',
+                        title: "{$monthName} savings locked",
+                        message: "Your {$monthName} savings of {$saved} has been locked.",
+                        data: [
+                            'savings_month_id' => $savingsMonth->id,
+                            'period' => $savingsMonth->period,
+                            'saved_amount' => $savingsMonth->savedAmount(),
+                        ],
+                    );
+                } else {
+                    $min = InAppNotifier::formatNaira($globalMinimum);
+                    $this->notifier->notify(
+                        recipient: $savingsMonth->member,
+                        event: 'savings_month_defaulted',
+                        category: 'savings',
+                        title: "{$monthName} savings closed",
+                        message: "{$monthName} closed without meeting the {$min} minimum (saved {$saved}).",
+                        data: [
+                            'savings_month_id' => $savingsMonth->id,
+                            'period' => $savingsMonth->period,
+                            'saved_amount' => $savingsMonth->savedAmount(),
+                        ],
+                    );
+                }
+            }
         }
 
         return ['locked' => $locked, 'defaulted' => $defaulted];

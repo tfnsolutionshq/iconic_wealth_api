@@ -9,6 +9,7 @@ use App\Exceptions\PayoutAccountAlreadyExistsException;
 use App\Models\PayoutBankAccount;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\InAppNotifier;
 use App\Services\PaystackService;
 use Illuminate\Support\Facades\DB;
 
@@ -17,6 +18,7 @@ final class SetupPayoutBankAccountAction
     public function __construct(
         private readonly PaystackService $paystack,
         private readonly AuditLogger $auditLogger,
+        private readonly InAppNotifier $notifier,
     ) {
     }
 
@@ -48,6 +50,16 @@ final class SetupPayoutBankAccountAction
                 'account_number' => $account->account_number,
                 'account_name' => $account->account_name,
             ]);
+
+            $last4 = substr($account->account_number, -4);
+            $this->notifier->notify(
+                recipient: $member,
+                event: 'payout_account_setup',
+                category: 'payout',
+                title: 'Payout account linked',
+                message: "Your payout account ({$account->bank_name} •••• {$last4}) has been saved.",
+                data: ['payout_bank_account_id' => $account->id],
+            );
 
             return $account;
         });

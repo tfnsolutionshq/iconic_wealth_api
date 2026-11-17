@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace App\Actions\Savings;
 
+use App\Enums\NotificationEvent;
 use App\Enums\SavingsContributionStatus;
 use App\Enums\SavingsLockType;
 use App\Enums\SavingsMonthStatus;
 use App\Models\SavingsContribution;
 use App\Services\AuditLogger;
+use App\Services\InAppNotifier;
 use App\Services\SavingsPeriodResolver;
 use App\Services\SavingsSettings;
 use Illuminate\Support\Facades\DB;
@@ -29,6 +31,7 @@ final class AllocateSavingsContributionAction
         private readonly SavingsPeriodResolver $periods,
         private readonly SavingsSettings $settings,
         private readonly AuditLogger $auditLogger,
+        private readonly InAppNotifier $notifier,
     ) {
     }
 
@@ -65,6 +68,26 @@ final class AllocateSavingsContributionAction
                         'saved_amount' => $month->savedAmount(),
                     ]);
                 }
+
+                $monthName = $month->monthName();
+                $formattedAmount = InAppNotifier::formatNaira((string) $contribution->net_amount);
+
+                $this->notifier->notify(
+                    recipient: $member,
+                    event: NotificationEvent::PAYMENT_RECEIVED->value,
+                    category: 'savings',
+                    title: 'Contribution recorded',
+                    message: "{$formattedAmount} added to {$monthName} savings.",
+                    data: [
+                        'contribution_id' => $contribution->id,
+                        'reference' => $contribution->reference,
+                        'savings_month_id' => $month->id,
+                        'period' => $month->period,
+                        'month_name' => $monthName,
+                        'amount' => (string) $contribution->net_amount,
+                    ],
+                    settingEvent: NotificationEvent::PAYMENT_RECEIVED,
+                );
             }
 
             return $contribution->fresh(['savingsMonth']);

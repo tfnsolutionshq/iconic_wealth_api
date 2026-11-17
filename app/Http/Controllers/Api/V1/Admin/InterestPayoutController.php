@@ -6,12 +6,14 @@ namespace App\Http\Controllers\Api\V1\Admin;
 
 use App\Enums\InterestConfigStatus;
 use App\Enums\InterestPayoutStatus;
+use App\Enums\NotificationEvent;
 use App\Http\Controllers\Controller;
 use App\Models\AuditLog;
 use App\Models\InterestConfig;
 use App\Models\InterestPayout;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\InAppNotifier;
 use App\Support\Permissions;
 use App\Traits\ApiResponse;
 use Illuminate\Http\JsonResponse;
@@ -23,7 +25,10 @@ class InterestPayoutController extends Controller
 {
     use ApiResponse;
 
-    public function __construct(private readonly AuditLogger $auditLogger) {}
+    public function __construct(
+        private readonly AuditLogger $auditLogger,
+        private readonly InAppNotifier $notifier,
+    ) {}
 
     // ── Batch overview ────────────────────────────────────────────────────────
 
@@ -159,6 +164,24 @@ class InterestPayoutController extends Controller
             $this->auditLogger->log($actor, 'interest.payout.marked-paid', $payout, [
                 'proof_reference' => $request->input('proof_reference'),
             ]);
+
+            if ($payout->member !== null) {
+                $formatted = InAppNotifier::formatNaira((string) $payout->total_payout);
+                $year = $payout->interestConfig?->year ?? now()->year;
+                $this->notifier->notify(
+                    recipient: $payout->member,
+                    event: NotificationEvent::PAYOUT_READY->value,
+                    category: 'payout',
+                    title: 'Payout completed',
+                    message: "Your {$year} savings and interest payout of {$formatted} has been paid.",
+                    data: [
+                        'interest_payout_id' => $payout->id,
+                        'total_payout' => (string) $payout->total_payout,
+                        'proof_reference' => $request->input('proof_reference'),
+                    ],
+                    settingEvent: NotificationEvent::PAYOUT_READY,
+                );
+            }
         });
 
         return $this->successResponse(

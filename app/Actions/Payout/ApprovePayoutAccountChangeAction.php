@@ -10,12 +10,14 @@ use App\Models\PayoutBankAccount;
 use App\Models\PayoutBankAccountChangeRequest;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\InAppNotifier;
 use Illuminate\Support\Facades\DB;
 
 final class ApprovePayoutAccountChangeAction
 {
     public function __construct(
         private readonly AuditLogger $auditLogger,
+        private readonly InAppNotifier $notifier,
     ) {
     }
 
@@ -58,6 +60,16 @@ final class ApprovePayoutAccountChangeAction
                 'updated_account_number' => $changeRequest->new_account_number,
                 'updated_account_name' => $changeRequest->new_account_name,
             ]);
+
+            $last4 = substr($changeRequest->new_account_number, -4);
+            $this->notifier->notify(
+                recipient: $member,
+                event: 'payout_account_change_approved',
+                category: 'payout',
+                title: 'Payout account updated',
+                message: "Your payout account change to {$changeRequest->new_bank_name} •••• {$last4} was approved.",
+                data: ['change_request_id' => $changeRequest->id],
+            );
 
             return $changeRequest;
         });

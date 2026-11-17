@@ -337,4 +337,64 @@ class InterestConfigTest extends TestCase
         $this->assertEquals(15.00, $entry3['applied_rate']);
         $this->assertEquals(300.00, $entry3['interest_amount']);
     }
+
+    public function test_config_exposes_current_stage_and_completed_stages_throughout_workflow(): void
+    {
+        $submitter = $this->superAdmin();
+        $approver = $this->superAdmin();
+        $this->createMemberWithSavings(2026, 20000);
+
+        // 1. Created (draft, not calculated): current_stage = calculate
+        $created = $this->actingAs($submitter)->postJson(self::INTEREST_URL, [
+            'year' => 2026,
+            'savings_start' => '2026-01-01',
+            'savings_end' => '2026-11-30',
+            'contribution_close' => '2026-12-05',
+            'rate' => 5.00,
+            'rounding' => 'naira',
+            'applies_to' => 'all',
+            'proportional_basis' => true,
+        ])->assertCreated()
+            ->assertJsonPath('data.current_stage', 'calculate')
+            ->assertJsonPath('data.completed_stages', ['configure'])
+            ->assertJsonPath('data.stages.0.status', 'completed')
+            ->assertJsonPath('data.stages.1.status', 'current')
+            ->assertJsonPath('data.stages.2.status', 'pending');
+
+        $configId = $created->json('data.id');
+
+        // 2. Calculated: current_stage = submit
+        $this->actingAs($submitter)
+            ->postJson(self::INTEREST_URL."/{$configId}/calculate")
+            ->assertOk()
+            ->assertJsonPath('data.current_stage', 'submit')
+            ->assertJsonPath('data.completed_stages', ['configure', 'calculate']);
+
+        // 3. Submitted: current_stage = approve
+        $this->actingAs($submitter)
+            ->postJson(self::INTEREST_URL."/{$configId}/submit")
+            ->assertOk()
+            ->assertJsonPath('data.current_stage', 'approve')
+            ->assertJsonPath('data.completed_stages', ['configure', 'calculate', 'submit'])
+            ->assertJsonPath('data.stages.3.status', 'current');
+
+        // 4. Approved by second admin: current_stage = disburse
+        $this->actingAs($approver)
+            ->postJson(self::INTEREST_URL."/{$configId}/approve")
+            ->assertOk()
+            ->assertJsonPath('data.current_stage', 'disburse')
+            ->assertJsonPath('data.completed_stages', ['configure', 'calculate', 'submit', 'approve'])
+            ->assertJsonPath('data.stages.4.status', 'current');
+
+        // 5. Completed: current_stage = completed, all 5 stages completed
+        $config = InterestConfig::findOrFail($configId);
+        $config->update(['status' => InterestConfigStatus::COMPLETED]);
+
+        $this->actingAs($approver)
+            ->getJson(self::INTEREST_URL."/{$configId}")
+            ->assertOk()
+            ->assertJsonPath('data.current_stage', 'completed')
+            ->assertJsonPath('data.completed_stages', ['configure', 'calculate', 'submit', 'approve', 'disburse'])
+            ->assertJsonPath('data.stages.4.status', 'completed');
+    }
 }

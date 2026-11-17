@@ -9,11 +9,13 @@ use App\Exceptions\InvalidPayoutAccountChangeRequestStatusException;
 use App\Models\PayoutBankAccountChangeRequest;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\InAppNotifier;
 
 final class RejectPayoutAccountChangeAction
 {
     public function __construct(
         private readonly AuditLogger $auditLogger,
+        private readonly InAppNotifier $notifier,
     ) {
     }
 
@@ -38,6 +40,17 @@ final class RejectPayoutAccountChangeAction
             'change_request_id' => $changeRequest->id,
             'rejection_reason' => $reason,
         ]);
+
+        if ($changeRequest->user !== null) {
+            $this->notifier->notify(
+                recipient: $changeRequest->user,
+                event: 'payout_account_change_rejected',
+                category: 'payout',
+                title: 'Payout account change rejected',
+                message: "Your payout account change request was rejected: {$reason}",
+                data: ['change_request_id' => $changeRequest->id, 'reason' => $reason],
+            );
+        }
 
         return $changeRequest;
     }

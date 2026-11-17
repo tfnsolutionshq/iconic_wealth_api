@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace App\Actions\Savings;
 
+use App\Enums\NotificationEvent;
 use App\Enums\SavingsContributionStatus;
 use App\Models\SavingsContribution;
 use App\Services\AuditLogger;
+use App\Services\InAppNotifier;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -21,6 +23,7 @@ final class ConfirmSavingsContributionAction
     public function __construct(
         private readonly AuditLogger $auditLogger,
         private readonly AllocateSavingsContributionAction $allocator,
+        private readonly InAppNotifier $notifier,
     ) {
     }
 
@@ -79,6 +82,26 @@ final class ConfirmSavingsContributionAction
                 'status' => SavingsContributionStatus::FAILED->value,
                 'source' => $source,
             ]);
+
+            if ($contribution->member !== null) {
+                $monthName = $contribution->savingsMonth?->monthName() ?? 'savings';
+                $formatted = InAppNotifier::formatNaira((string) $contribution->amount);
+
+                $this->notifier->notify(
+                    recipient: $contribution->member,
+                    event: NotificationEvent::PAYMENT_FAILED->value,
+                    category: 'savings',
+                    title: 'Payment failed',
+                    message: "Your {$formatted} payment for {$monthName} savings was not successful.",
+                    data: [
+                        'contribution_id' => $contribution->id,
+                        'reference' => $contribution->reference,
+                        'amount' => (string) $contribution->amount,
+                        'period' => $contribution->savingsMonth?->period,
+                    ],
+                    settingEvent: NotificationEvent::PAYMENT_FAILED,
+                );
+            }
 
             return $contribution->load('savingsMonth');
         });
