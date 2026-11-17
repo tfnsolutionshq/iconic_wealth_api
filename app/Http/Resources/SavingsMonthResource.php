@@ -6,6 +6,7 @@ namespace App\Http\Resources;
 
 use App\Models\SavingsMonth;
 use App\Enums\SavingsMonthStatus;
+use App\Services\SavingsPeriodResolver;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -20,6 +21,12 @@ class SavingsMonthResource extends JsonResource
     public function toArray(Request $request): array
     {
         $month = $this->resource;
+        $isCatchUp = $month->member !== null
+            && app(SavingsPeriodResolver::class)->isCatchUpMonth(
+                $month->member,
+                (int) $month->year,
+                (int) $month->month
+            );
 
         return [
             'id' => $month->id,
@@ -27,6 +34,7 @@ class SavingsMonthResource extends JsonResource
             'month' => $month->month,
             'period' => $month->period,
             'month_name' => $month->monthName(),
+            'is_catch_up' => $isCatchUp,
             'target_amount' => $month->target_amount,
             'saved_amount' => $month->savedAmount(),
             'remaining_amount' => $month->remainingAmount(),

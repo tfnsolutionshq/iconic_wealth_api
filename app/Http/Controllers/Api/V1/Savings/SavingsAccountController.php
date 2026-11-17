@@ -45,14 +45,21 @@ class SavingsAccountController extends Controller
         $member = $request->user();
 
         $activeMonth = $periods->activeMonth($member);
+        $activeMonth?->setRelation('member', $member);
         $year = (int) now()->format('Y');
+        $nextPeriod = $this->nextPeriod($member, $activeMonth, $periods);
+
+        $isCatchUp = $activeMonth !== null
+            ? $periods->isCatchUpMonth($member, (int) $activeMonth->year, (int) $activeMonth->month)
+            : ($nextPeriod['is_catch_up'] ?? false);
 
         return $this->successResponse(
             data: [
+                'is_catch_up' => $isCatchUp,
                 'active_month' => $activeMonth === null
                     ? null
                     : (new SavingsMonthResource($activeMonth))->resolve(),
-                'next_period' => $this->nextPeriod($member, $activeMonth, $periods),
+                'next_period' => $nextPeriod,
                 'summary' => $this->summary($member, $year),
                 'payout_journey' => $this->payoutJourney($member, $year, $settings),
                 'settings' => [
@@ -88,6 +95,7 @@ class SavingsAccountController extends Controller
             )
             ->where('year', $year)
             ->get()
+            ->each->setRelation('member', $member)
             ->keyBy('month');
 
         $calendar = [];
@@ -106,6 +114,7 @@ class SavingsAccountController extends Controller
                     'month' => $m,
                     'period' => SavingsCycle::periodKey($year, $m),
                     'month_name' => SavingsCycle::monthName($m),
+                    'is_catch_up' => false,
                     'status' => SavingsMonthStatus::NOT_STARTED->value,
                     'status_label' => SavingsMonthStatus::NOT_STARTED->label(),
                     'target_amount' => null,
@@ -123,9 +132,9 @@ class SavingsAccountController extends Controller
             // After member started but no row yet — upcoming or missed
             $deadline = SavingsCycle::deadline($year, $m);
             $isPast = $deadline->isPast();
-            $isCatchUp = $periods->isProtectedFromDefault($member, $year, $m);
+            $isProtected = $periods->isProtectedFromDefault($member, $year, $m);
 
-            $status = ($isPast && ! $isCatchUp)
+            $status = ($isPast && ! $isProtected)
                 ? SavingsMonthStatus::DEFAULTED
                 : SavingsMonthStatus::UPCOMING;
 
@@ -135,6 +144,7 @@ class SavingsAccountController extends Controller
                 'month' => $m,
                 'period' => SavingsCycle::periodKey($year, $m),
                 'month_name' => SavingsCycle::monthName($m),
+                'is_catch_up' => $periods->isCatchUpMonth($member, $year, $m),
                 'status' => $status->value,
                 'status_label' => $status->label(),
                 'target_amount' => null,
@@ -143,7 +153,7 @@ class SavingsAccountController extends Controller
                 'progress_percentage' => null,
                 'target_met' => false,
                 'contributions_count' => 0,
-                'close_note' => ($isPast && ! $isCatchUp) ? 'Closed automatically after '.$deadline->format('D j M') : null,
+                'close_note' => ($isPast && ! $isProtected) ? 'Closed automatically after '.$deadline->format('D j M') : null,
                 'deadline' => $deadline->toIso8601String(),
             ];
         }
@@ -341,6 +351,7 @@ class SavingsAccountController extends Controller
             'month' => $month,
             'period' => SavingsCycle::periodKey($year, $month),
             'month_name' => SavingsCycle::monthName($month),
+            'is_catch_up' => $periods->isCatchUpMonth($member, $year, $month),
             'deadline' => SavingsCycle::deadline($year, $month)->toIso8601String(),
         ];
     }

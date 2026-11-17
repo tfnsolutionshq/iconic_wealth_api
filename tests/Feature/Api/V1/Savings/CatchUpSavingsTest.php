@@ -338,4 +338,46 @@ class CatchUpSavingsTest extends TestCase
         $january->refresh();
         $this->assertSame(SavingsMonthStatus::DEFAULTED, $january->status);
     }
+
+    public function test_api_exposes_is_catch_up_flag_on_summary_and_months(): void
+    {
+        $this->setNow('2026-06-15 10:00:00');
+        $member = $this->member('2026-06-10 09:00:00');
+
+        // Before first payment: summary & next_period report is_catch_up = true
+        $this->authed($member)
+            ->getJson(self::SUMMARY)
+            ->assertOk()
+            ->assertJsonPath('data.is_catch_up', true)
+            ->assertJsonPath('data.next_period.period', '2026-01')
+            ->assertJsonPath('data.next_period.is_catch_up', true);
+
+        // Calendar months: Jan-May are catch-up, Jun-Nov are not
+        $months = $this->authed($member)
+            ->getJson('/api/v1/savings/months?year=2026')
+            ->assertOk()
+            ->json('data');
+
+        $this->assertTrue($months[0]['is_catch_up']);  // Jan
+        $this->assertTrue($months[4]['is_catch_up']);  // May
+        $this->assertFalse($months[5]['is_catch_up']); // Jun
+
+        // Pay Jan-May (catch-up)
+        for ($m = 1; $m <= 5; $m++) {
+            $resp = $this->authed($member)
+                ->postJson(self::CONTRIBUTIONS, ['amount' => 10100])
+                ->assertStatus(201);
+
+            $c = SavingsContribution::where('reference', $resp->json('data.contribution.reference'))->firstOrFail();
+            app(ConfirmSavingsContributionAction::class)->confirm($c, 'ref-flag-'.$m);
+        }
+
+        // Now caught up to June: summary reports is_catch_up = false
+        $this->authed($member)
+            ->getJson(self::SUMMARY)
+            ->assertOk()
+            ->assertJsonPath('data.is_catch_up', false)
+            ->assertJsonPath('data.next_period.period', '2026-06')
+            ->assertJsonPath('data.next_period.is_catch_up', false);
+    }
 }
