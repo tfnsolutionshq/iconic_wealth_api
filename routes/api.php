@@ -207,12 +207,15 @@ Route::prefix('v1')->group(function (): void {
                 Route::post('/', [InterestConfigController::class, 'store'])->name('admin.interest.store');
                 Route::get('{interestConfig}', [InterestConfigController::class, 'show'])->name('admin.interest.show');
                 Route::patch('{interestConfig}', [InterestConfigController::class, 'update'])->name('admin.interest.update');
+                Route::delete('{interestConfig}', [InterestConfigController::class, 'destroy'])->name('admin.interest.destroy');
                 Route::post('{interestConfig}/calculate', [InterestConfigController::class, 'calculate'])->name('admin.interest.calculate');
                 Route::post('{interestConfig}/submit', [InterestConfigController::class, 'submit'])->name('admin.interest.submit');
                 Route::post('{interestConfig}/approve', [InterestConfigController::class, 'approve'])->name('admin.interest.approve');
                 Route::post('{interestConfig}/reject', [InterestConfigController::class, 'reject'])->name('admin.interest.reject');
                 Route::get('{interestConfig}/entries', [InterestConfigController::class, 'entries'])->name('admin.interest.entries');
+                Route::get('{interestConfig}/entries/export', [InterestConfigController::class, 'exportEntries'])->name('admin.interest.entries.export');
                 Route::post('{interestConfig}/entries/{entry}/exception', [InterestConfigController::class, 'grantException'])->name('admin.interest.entries.exception');
+                Route::post('{interestConfig}/notify', [InterestConfigController::class, 'notifyMembers'])->name('admin.interest.notify');
                 Route::get('{interestConfig}/payouts', [InterestPayoutController::class, 'index'])->name('admin.interest.payouts.index');
                 Route::post('{interestConfig}/payouts/disburse', [InterestPayoutController::class, 'disburse'])->name('admin.interest.payouts.disburse');
                 Route::post('{interestConfig}/payouts/{payout}/retry', [InterestPayoutController::class, 'retry'])->name('admin.interest.payouts.retry');

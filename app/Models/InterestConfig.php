@@ -33,6 +33,7 @@ class InterestConfig extends Model
         'submitted_at',
         'reviewed_at',
         'calculation_run_at',
+        'members_notified_at',
     ];
 
     protected function casts(): array
@@ -48,6 +49,7 @@ class InterestConfig extends Model
             'submitted_at'         => 'datetime',
             'reviewed_at'          => 'datetime',
             'calculation_run_at'   => 'datetime',
+            'members_notified_at'  => 'datetime',
         ];
     }
 

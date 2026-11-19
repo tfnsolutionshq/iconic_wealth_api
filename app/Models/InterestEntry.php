@@ -22,6 +22,7 @@ class InterestEntry extends Model
         'applied_rate',
         'interest_amount',
         'status',
+        'forfeiture_type',
         'forfeiture_reason',
         'exception_granted',
         'exception_granted_by_id',

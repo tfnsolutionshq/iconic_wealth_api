@@ -6,9 +6,12 @@ namespace Tests\Feature\Api\V1\Admin;
 
 use App\Enums\InterestConfigStatus;
 use App\Enums\InterestEntryStatus;
+use App\Enums\NotificationEvent;
 use App\Enums\SavingsContributionStatus;
 use App\Enums\SavingsMonthStatus;
+use App\Mail\SystemNotificationMail;
 use App\Models\InterestConfig;
+use App\Models\NotificationSetting;
 use App\Models\SavingsContribution;
 use App\Models\SavingsMonth;
 use App\Models\User;
@@ -16,6 +19,7 @@ use App\Support\Permissions;
 use App\Support\Roles;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Mail;
 use Tests\TestCase;
 
 class InterestConfigTest extends TestCase
@@ -395,6 +399,320 @@ class InterestConfigTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.current_stage', 'completed')
             ->assertJsonPath('data.completed_stages', ['configure', 'calculate', 'submit', 'approve', 'disburse'])
-            ->assertJsonPath('data.stages.4.status', 'completed');
+            ->assertJsonPath('data.stages.4.status', 'completed')
+            ->assertJsonCount(8, 'data.wizard_stages');
+    }
+
+    public function test_unauthenticated_and_unauthorized_access_to_interest_endpoints_are_blocked(): void
+    {
+        $adminWithoutPerm = User::factory()->staff()->create();
+        $regularAdmin = User::factory()->staff()->create();
+        $regularAdmin->givePermissionTo([Permissions::INTEREST_CONFIGURE, Permissions::INTEREST_APPROVE]);
+
+        $superAdmin = $this->superAdmin();
+        $member = $this->createMemberWithSavings(2026, 20000);
+        $config = InterestConfig::create([
+            'year'               => 2026,
+            'savings_start'      => '2026-01-01',
+            'savings_end'        => '2026-11-30',
+            'contribution_close' => '2026-12-05',
+            'rate'               => 5.00,
+            'rounding'           => 'naira',
+            'applies_to'         => 'all',
+            'proportional_basis' => true,
+            'status'             => InterestConfigStatus::DRAFT,
+            'created_by_id'      => $superAdmin->id,
+        ]);
+
+        // Unauthenticated -> 401
+        $this->getJson(self::INTEREST_URL)->assertUnauthorized();
+        $this->deleteJson(self::INTEREST_URL."/{$config->id}")->assertUnauthorized();
+        $this->postJson(self::INTEREST_URL."/{$config->id}/calculate")->assertUnauthorized();
+        $this->getJson(self::INTEREST_URL."/{$config->id}/entries")->assertUnauthorized();
+        $this->get(self::INTEREST_URL."/{$config->id}/entries/export")->assertUnauthorized();
+        $this->postJson(self::INTEREST_URL."/{$config->id}/notify")->assertUnauthorized();
+
+        // Staff without permissions -> 403
+        $this->actingAs($adminWithoutPerm)->getJson(self::INTEREST_URL)->assertForbidden();
+        $this->actingAs($adminWithoutPerm)->deleteJson(self::INTEREST_URL."/{$config->id}")->assertForbidden();
+        $this->actingAs($adminWithoutPerm)->postJson(self::INTEREST_URL."/{$config->id}/calculate")->assertForbidden();
+        $this->actingAs($adminWithoutPerm)->getJson(self::INTEREST_URL."/{$config->id}/entries")->assertForbidden();
+
+        // Non-super-admin cannot grant exception -> 403
+        $entry = $config->entries()->create([
+            'member_id'           => $member->id,
+            'total_contributions' => '20000.00',
+            'share_percent'       => '0.0000',
+            'applied_rate'        => '5.00',
+            'interest_amount'     => '0.00',
+            'status'              => InterestEntryStatus::FORFEITED,
+            'forfeiture_type'     => 'missed',
+            'forfeiture_reason'   => 'Missed August',
+        ]);
+
+        $this->actingAs($regularAdmin)
+            ->postJson(self::INTEREST_URL."/{$config->id}/entries/{$entry->id}/exception")
+            ->assertForbidden();
+    }
+
+    public function test_calculation_computes_eligible_only_pool_share_late_vs_missed_and_export(): void
+    {
+        $admin = $this->superAdmin();
+
+        // Eligible member 1: ₦235,000 across Jan + Feb
+        $eligible1 = User::factory()->member()->create(['first_name' => 'Funmilayo', 'last_name' => 'Adebayo']);
+        $m1Jan = SavingsMonth::create(['member_id' => $eligible1->id, 'year' => 2026, 'month' => 1, 'status' => SavingsMonthStatus::LOCKED, 'target_amount' => 100000]);
+        SavingsContribution::create(['savings_month_id' => $m1Jan->id, 'member_id' => $eligible1->id, 'reference' => 'REF-E1-1', 'channel' => 'card', 'amount' => 235000, 'platform_charge' => 0, 'net_amount' => 235000, 'status' => SavingsContributionStatus::CONFIRMED, 'confirmed_at' => '2026-02-04 10:00:00']);
+
+        // Eligible member 2: ₦450,000
+        $eligible2 = User::factory()->member()->create(['first_name' => 'Chidi', 'last_name' => 'Eze']);
+        $m2Jan = SavingsMonth::create(['member_id' => $eligible2->id, 'year' => 2026, 'month' => 1, 'status' => SavingsMonthStatus::LOCKED, 'target_amount' => 100000]);
+        SavingsContribution::create(['savings_month_id' => $m2Jan->id, 'member_id' => $eligible2->id, 'reference' => 'REF-E2-1', 'channel' => 'card', 'amount' => 450000, 'platform_charge' => 0, 'net_amount' => 450000, 'status' => SavingsContributionStatus::CONFIRMED, 'confirmed_at' => '2026-02-05 23:00:00']);
+
+        // Missed member: saved Jan (50,000), missed Aug (defaulted, 0), saved Sep (55,000) -> total 105,000 must NOT be cut off
+        $missedMember = User::factory()->member()->create(['first_name' => 'Emeka', 'last_name' => 'Nwosu']);
+        $mmJan = SavingsMonth::create(['member_id' => $missedMember->id, 'year' => 2026, 'month' => 1, 'status' => SavingsMonthStatus::LOCKED, 'target_amount' => 50000]);
+        SavingsContribution::create(['savings_month_id' => $mmJan->id, 'member_id' => $missedMember->id, 'reference' => 'REF-MM-1', 'channel' => 'card', 'amount' => 50000, 'platform_charge' => 0, 'net_amount' => 50000, 'status' => SavingsContributionStatus::CONFIRMED, 'confirmed_at' => '2026-02-01 10:00:00']);
+        SavingsMonth::create(['member_id' => $missedMember->id, 'year' => 2026, 'month' => 8, 'status' => SavingsMonthStatus::DEFAULTED, 'target_amount' => 50000]);
+        $mmSep = SavingsMonth::create(['member_id' => $missedMember->id, 'year' => 2026, 'month' => 9, 'status' => SavingsMonthStatus::LOCKED, 'target_amount' => 55000]);
+        SavingsContribution::create(['savings_month_id' => $mmSep->id, 'member_id' => $missedMember->id, 'reference' => 'REF-MM-9', 'channel' => 'card', 'amount' => 55000, 'platform_charge' => 0, 'net_amount' => 55000, 'status' => SavingsContributionStatus::CONFIRMED, 'confirmed_at' => '2026-10-01 10:00:00']);
+
+        // Late member: paid July on Aug 6th (after the 5th)
+        $lateMember = User::factory()->member()->create(['first_name' => 'Kunle', 'last_name' => 'Ojo']);
+        $lmJul = SavingsMonth::create(['member_id' => $lateMember->id, 'year' => 2026, 'month' => 7, 'status' => SavingsMonthStatus::LOCKED, 'target_amount' => 80000]);
+        SavingsContribution::create(['savings_month_id' => $lmJul->id, 'member_id' => $lateMember->id, 'reference' => 'REF-LM-7', 'channel' => 'card', 'amount' => 80000, 'platform_charge' => 0, 'net_amount' => 80000, 'status' => SavingsContributionStatus::CONFIRMED, 'confirmed_at' => '2026-08-06 09:00:00']);
+
+        $configId = $this->actingAs($admin)->postJson(self::INTEREST_URL, [
+            'year'               => 2026,
+            'savings_start'      => '2026-01-01',
+            'savings_end'        => '2026-11-30',
+            'contribution_close' => '2026-12-05',
+            'rate'               => 1.00,
+            'rounding'           => 'nearest_naira',
+            'applies_to'         => 'all',
+            'proportional_basis' => true,
+        ])->assertCreated()->json('data.id');
+
+        // Calculate summary must include eligible_contributions and late/missed breakdown
+        $calc = $this->actingAs($admin)->postJson(self::INTEREST_URL."/{$configId}/calculate")->assertOk();
+        $calc->assertJsonPath('data.eligible', 2)
+            ->assertJsonPath('data.forfeited', 2)
+            ->assertJsonPath('data.late_forfeited', 1)
+            ->assertJsonPath('data.missed_forfeited', 1)
+            ->assertJsonPath('data.eligible_contributions', 685000)
+            ->assertJsonPath('data.total_interest', 6850);
+
+        // Entries endpoint returns unified summary, 3-decimal eligible-only share_percent, and pagination meta
+        $entriesResp = $this->actingAs($admin)
+            ->getJson(self::INTEREST_URL."/{$configId}/entries?per_page=10")
+            ->assertOk()
+            ->assertJsonPath('data.summary.eligible', 2)
+            ->assertJsonPath('data.summary.late_forfeited', 1)
+            ->assertJsonPath('data.summary.missed_forfeited', 1)
+            ->assertJsonPath('data.summary.eligible_contributions', 685000)
+            ->assertJsonPath('data.summary.rate', 1)
+            ->assertJsonPath('meta.total', 4)
+            ->assertJsonPath('meta.per_page', 10);
+
+        $entries = collect($entriesResp->json('data.entries'));
+        $funmi = $entries->firstWhere('member.id', $eligible1->id);
+        $this->assertEquals(round(235000 / 685000 * 100, 3), $funmi['share_percent']);
+        $this->assertEquals(2350, $funmi['interest_amount']);
+
+        $emeka = $entries->firstWhere('member.id', $missedMember->id);
+        $this->assertEquals(105000, $emeka['total_contributions']);
+        $this->assertNull($emeka['share_percent']);
+        $this->assertSame('missed', $emeka['forfeiture_type']);
+        $this->assertSame('Missed August', $emeka['forfeiture_reason']);
+
+        $kunle = $entries->firstWhere('member.id', $lateMember->id);
+        $this->assertNull($kunle['share_percent']);
+        $this->assertSame('late', $kunle['forfeiture_type']);
+        $this->assertSame('Paid July after the 5th', $kunle['forfeiture_reason']);
+
+        // Search & status filters (late / search)
+        $this->actingAs($admin)
+            ->getJson(self::INTEREST_URL."/{$configId}/entries?status=late")
+            ->assertOk()
+            ->assertJsonCount(1, 'data.entries')
+            ->assertJsonPath('data.entries.0.member.id', $lateMember->id);
+
+        $this->actingAs($admin)
+            ->getJson(self::INTEREST_URL."/{$configId}/entries?search=Funmilayo")
+            ->assertOk()
+            ->assertJsonCount(1, 'data.entries')
+            ->assertJsonPath('data.entries.0.member.id', $eligible1->id);
+
+        // CSV Export
+        $exportResp = $this->actingAs($admin)
+            ->get(self::INTEREST_URL."/{$configId}/entries/export")
+            ->assertOk();
+        $this->assertStringContainsString('text/csv', (string) $exportResp->headers->get('Content-Type'));
+        $csvContent = $exportResp->streamedContent();
+        $this->assertStringContainsString('Funmilayo Adebayo', $csvContent);
+        $this->assertStringContainsString('Paid July after the 5th', $csvContent);
+
+        // Super-admin grants exception -> recalculates pool shares & summary
+        $this->actingAs($admin)
+            ->postJson(self::INTEREST_URL."/{$configId}/entries/{$kunle['id']}/exception")
+            ->assertOk()
+            ->assertJsonPath('data.entry.status', 'exception')
+            ->assertJsonPath('data.entry.interest_amount', 800)
+            ->assertJsonPath('data.summary.eligible', 3)
+            ->assertJsonPath('data.summary.forfeited', 1)
+            ->assertJsonPath('data.summary.late_forfeited', 0)
+            ->assertJsonPath('data.summary.missed_forfeited', 1)
+            ->assertJsonPath('data.summary.eligible_contributions', 765000)
+            ->assertJsonPath('data.summary.total_interest', 7650);
+    }
+
+    public function test_index_is_paginated_and_stage_7_notify_sends_member_notifications(): void
+    {
+        $submitter = $this->superAdmin();
+        $approver = $this->superAdmin();
+
+        $eligible = $this->createMemberWithSavings(2026, 100000);
+        $forfeited = User::factory()->member()->create();
+        SavingsMonth::create(['member_id' => $forfeited->id, 'year' => 2026, 'month' => 8, 'status' => SavingsMonthStatus::DEFAULTED, 'target_amount' => 10000]);
+
+        $configId = $this->actingAs($submitter)->postJson(self::INTEREST_URL, [
+            'year'               => 2026,
+            'savings_start'      => '2026-01-01',
+            'savings_end'        => '2026-11-30',
+            'contribution_close' => '2026-12-05',
+            'rate'               => 10.00,
+            'rounding'           => 'naira',
+            'applies_to'         => 'all',
+            'proportional_basis' => true,
+        ])->assertCreated()->json('data.id');
+
+        // Paginated index endpoint
+        $this->actingAs($submitter)
+            ->getJson(self::INTEREST_URL.'?year=2026&per_page=5')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('meta.total', 1)
+            ->assertJsonPath('meta.per_page', 5);
+
+        $this->actingAs($submitter)->postJson(self::INTEREST_URL."/{$configId}/calculate")->assertOk();
+        $this->actingAs($submitter)->postJson(self::INTEREST_URL."/{$configId}/submit", ['note' => 'Ready'])->assertOk();
+        $this->actingAs($approver)->postJson(self::INTEREST_URL."/{$configId}/approve")->assertOk();
+
+        Mail::fake();
+
+        // Stage 7 notification (default channels include both in_app and email)
+        $this->actingAs($submitter)
+            ->postJson(self::INTEREST_URL."/{$configId}/notify")
+            ->assertOk()
+            ->assertJsonPath('data.eligible_notified', 1)
+            ->assertJsonPath('data.forfeited_notified', 1);
+
+        $this->assertDatabaseHas('in_app_notifications', [
+            'user_id'  => $eligible->id,
+            'category' => 'interest',
+            'title'    => '2026 interest approved',
+        ]);
+
+        $this->assertDatabaseHas('in_app_notifications', [
+            'user_id'  => $forfeited->id,
+            'category' => 'interest',
+            'title'    => '2026 interest update',
+        ]);
+
+        Mail::assertSent(SystemNotificationMail::class, 2);
+        Mail::assertNothingQueued();
+        Mail::assertSent(SystemNotificationMail::class, function (SystemNotificationMail $mail) use ($eligible): bool {
+            return $mail->hasTo($eligible->email) && $mail->heading === '2026 interest approved';
+        });
+        Mail::assertSent(SystemNotificationMail::class, function (SystemNotificationMail $mail) use ($forfeited): bool {
+            return $mail->hasTo($forfeited->email) && $mail->heading === '2026 interest update';
+        });
+
+        // Renders cleanly with the branded layout
+        $rendered = (new SystemNotificationMail(
+            recipientName: $eligible->first_name,
+            subjectLine: '2026 interest approved — Iconic Wealth Hub',
+            heading: '2026 interest approved',
+            bodyMessage: 'Your 2026 interest has been approved.',
+            details: ['Savings Year' => '2026', 'Interest' => '₦10,000'],
+        ))->render();
+
+        $this->assertStringContainsString('2026 interest approved', $rendered);
+        $this->assertStringContainsString('₦10,000', $rendered);
+
+        // In production environment, emails are queued instead of sent synchronously
+        Mail::fake();
+        $originalEnv = app()->environment();
+        app()->detectEnvironment(fn (): string => 'production');
+        try {
+            app(\App\Services\InAppNotifier::class)->notify(
+                recipient: $eligible,
+                event: 'test_event',
+                category: 'interest',
+                title: 'Production queued test',
+                message: 'Should queue in production.',
+            );
+            Mail::assertQueued(SystemNotificationMail::class, 1);
+            Mail::assertNothingSent();
+        } finally {
+            app()->detectEnvironment(fn (): string => (string) $originalEnv);
+        }
+
+        // Respects NotificationSetting email=false toggle on fresh config
+        NotificationSetting::initializeDefaults();
+        NotificationSetting::where('event', NotificationEvent::YEAR_END_ANNOUNCEMENT->value)
+            ->update(['email' => false]);
+
+        $this->assertFalse(app(\App\Services\InAppNotifier::class)->isEmailEnabled(NotificationEvent::YEAR_END_ANNOUNCEMENT));
+    }
+
+    public function test_can_delete_draft_or_rejected_interest_config_and_blocks_locked_or_unauthorized(): void
+    {
+        $admin = $this->superAdmin();
+        $staffWithoutPerm = User::factory()->staff()->create();
+        $member = $this->createMemberWithSavings(2026, 25000);
+
+        $createResp = $this->actingAs($admin)->postJson(self::INTEREST_URL, [
+            'year'               => 2026,
+            'savings_start'      => '2026-01-01',
+            'savings_end'        => '2026-11-30',
+            'contribution_close' => '2026-12-05',
+            'rate_type'          => 'range',
+            'ranges'             => [
+                ['from_amount' => 0, 'to_amount' => 50000, 'rate' => 5.00],
+            ],
+            'rounding'           => 'naira',
+            'applies_to'         => 'selected',
+            'member_ids'         => [$member->id],
+            'proportional_basis' => true,
+        ])->assertCreated();
+
+        $configId = $createResp->json('data.id');
+        $this->actingAs($admin)->postJson(self::INTEREST_URL."/{$configId}/calculate")->assertOk();
+
+        // Unauthorized -> 403
+        $this->actingAs($staffWithoutPerm)->deleteJson(self::INTEREST_URL."/{$configId}")->assertForbidden();
+
+        // Submitted config cannot be deleted -> 403
+        $this->actingAs($admin)->postJson(self::INTEREST_URL."/{$configId}/submit")->assertOk();
+        $this->actingAs($admin)->deleteJson(self::INTEREST_URL."/{$configId}")->assertForbidden();
+
+        // Rejected config CAN be deleted, cleaning up ranges/entries/selected members and auditing
+        $approver = $this->superAdmin();
+        $this->actingAs($approver)->postJson(self::INTEREST_URL."/{$configId}/reject", ['note' => 'Fix range'])->assertOk();
+
+        $this->actingAs($admin)
+            ->deleteJson(self::INTEREST_URL."/{$configId}")
+            ->assertOk()
+            ->assertJsonPath('success', true);
+
+        $this->assertDatabaseMissing('interest_configs', ['id' => $configId]);
+        $this->assertDatabaseMissing('interest_entries', ['interest_config_id' => $configId]);
+        $this->assertDatabaseMissing('interest_config_ranges', ['interest_config_id' => $configId]);
+        $this->assertDatabaseMissing('interest_config_members', ['interest_config_id' => $configId]);
+        $this->assertDatabaseHas('audit_logs', [
+            'action'       => 'interest.config.deleted',
+            'auditable_id' => $configId,
+        ]);
     }
 }
