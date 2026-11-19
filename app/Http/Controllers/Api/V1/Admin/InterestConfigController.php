@@ -40,6 +40,7 @@ class InterestConfigController extends Controller
         $validated = $request->validated();
 
         $configs = InterestConfig::query()
+            ->withEntryMetrics()
             ->with([
                 'createdBy:id,first_name,last_name',
                 'submittedBy:id,first_name,last_name',
@@ -81,7 +82,7 @@ class InterestConfigController extends Controller
             'reviewedBy:id,first_name,last_name',
             'selectedMembers:id,member_id,first_name,last_name,email',
             'ranges',
-        ]);
+        ])->loadEntryMetrics();
 
         return $this->successResponse(
             data: (new InterestConfigResource($interestConfig))->resolve(),

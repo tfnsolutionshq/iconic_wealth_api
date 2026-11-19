@@ -202,6 +202,11 @@ Route::prefix('v1')->group(function (): void {
                     ->name('admin.payout-accounts.change-requests.reject');
             });
 
+            Route::prefix('payouts')->group(function (): void {
+                Route::get('/', [InterestPayoutController::class, 'batches'])->name('admin.payouts.index');
+                Route::get('items', [InterestPayoutController::class, 'allPayouts'])->name('admin.payouts.items');
+            });
+
             Route::prefix('interest')->group(function (): void {
                 Route::get('/', [InterestConfigController::class, 'index'])->name('admin.interest.index');
                 Route::post('/', [InterestConfigController::class, 'store'])->name('admin.interest.store');

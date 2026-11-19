@@ -382,13 +382,19 @@ class InterestConfigTest extends TestCase
             ->assertJsonPath('data.completed_stages', ['configure', 'calculate', 'submit'])
             ->assertJsonPath('data.stages.3.status', 'current');
 
-        // 4. Approved by second admin: current_stage = disburse
+        // 4. Approved by second admin (payout batch created): payout wizard stage is completed, notification is current
         $this->actingAs($approver)
             ->postJson(self::INTEREST_URL."/{$configId}/approve")
             ->assertOk()
             ->assertJsonPath('data.current_stage', 'disburse')
             ->assertJsonPath('data.completed_stages', ['configure', 'calculate', 'submit', 'approve'])
-            ->assertJsonPath('data.stages.4.status', 'current');
+            ->assertJsonPath('data.stages.4.status', 'current')
+            ->assertJsonPath('data.wizard_stages.4.key', 'approval')
+            ->assertJsonPath('data.wizard_stages.4.status', 'completed')
+            ->assertJsonPath('data.wizard_stages.5.key', 'payout')
+            ->assertJsonPath('data.wizard_stages.5.status', 'completed')
+            ->assertJsonPath('data.wizard_stages.6.key', 'notification')
+            ->assertJsonPath('data.wizard_stages.6.status', 'current');
 
         // 5. Completed: current_stage = completed, all 5 stages completed
         $config = InterestConfig::findOrFail($configId);
@@ -586,15 +592,26 @@ class InterestConfigTest extends TestCase
             'proportional_basis' => true,
         ])->assertCreated()->json('data.id');
 
-        // Paginated index endpoint
+        // Paginated index endpoint before calculation -> metrics are null
         $this->actingAs($submitter)
             ->getJson(self::INTEREST_URL.'?year=2026&per_page=5')
             ->assertOk()
             ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.eligible_members', null)
+            ->assertJsonPath('data.0.total_interest', null)
             ->assertJsonPath('meta.total', 1)
             ->assertJsonPath('meta.per_page', 5);
 
         $this->actingAs($submitter)->postJson(self::INTEREST_URL."/{$configId}/calculate")->assertOk();
+
+        // After calculation, index & show include eligible_members, forfeited_members, eligible_contributions, and total_interest
+        $this->actingAs($submitter)
+            ->getJson(self::INTEREST_URL.'?year=2026&per_page=5')
+            ->assertOk()
+            ->assertJsonPath('data.0.eligible_members', 1)
+            ->assertJsonPath('data.0.forfeited_members', 1)
+            ->assertJsonPath('data.0.eligible_contributions', 100000)
+            ->assertJsonPath('data.0.total_interest', 10000);
         $this->actingAs($submitter)->postJson(self::INTEREST_URL."/{$configId}/submit", ['note' => 'Ready'])->assertOk();
         $this->actingAs($approver)->postJson(self::INTEREST_URL."/{$configId}/approve")->assertOk();
 

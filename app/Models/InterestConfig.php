@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Models;
 
 use App\Enums\InterestConfigStatus;
+use App\Enums\InterestEntryStatus;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -96,5 +98,58 @@ class InterestConfig extends Model
             InterestConfigStatus::DRAFT,
             InterestConfigStatus::REJECTED,
         ], true);
+    }
+
+    /**
+     * Eagerly attaches eligible/forfeited counts and contribution/interest sums in SQL.
+     */
+    public function scopeWithEntryMetrics(Builder $query): Builder
+    {
+        return $query
+            ->withCount(self::entryCountDefinitions())
+            ->withSum(self::entrySumDefinition('total_contributions'), 'total_contributions')
+            ->withSum(self::entrySumDefinition('interest_amount'), 'interest_amount');
+    }
+
+    /**
+     * Loads entry aggregate metrics onto a single model instance.
+     */
+    public function loadEntryMetrics(): self
+    {
+        return $this
+            ->loadCount(self::entryCountDefinitions())
+            ->loadSum(self::entrySumDefinition('total_contributions'), 'total_contributions')
+            ->loadSum(self::entrySumDefinition('interest_amount'), 'interest_amount');
+    }
+
+    /**
+     * @return array<string, \Closure(Builder): Builder>
+     */
+    private static function entryCountDefinitions(): array
+    {
+        $eligibleStatuses = [
+            InterestEntryStatus::ELIGIBLE->value,
+            InterestEntryStatus::EXCEPTION->value,
+        ];
+
+        return [
+            'entries as eligible_entries_count'  => fn (Builder $q): Builder => $q->whereIn('status', $eligibleStatuses),
+            'entries as forfeited_entries_count' => fn (Builder $q): Builder => $q->where('status', InterestEntryStatus::FORFEITED->value),
+        ];
+    }
+
+    /**
+     * @return array<string, \Closure(Builder): Builder>
+     */
+    private static function entrySumDefinition(string $column): array
+    {
+        $alias = $column === 'total_contributions' ? 'eligible_contributions_sum' : 'eligible_interest_sum';
+
+        return [
+            "entries as {$alias}" => fn (Builder $q): Builder => $q->whereIn('status', [
+                InterestEntryStatus::ELIGIBLE->value,
+                InterestEntryStatus::EXCEPTION->value,
+            ]),
+        ];
     }
 }

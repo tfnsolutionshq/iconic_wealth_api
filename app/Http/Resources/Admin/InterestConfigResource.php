@@ -24,27 +24,44 @@ class InterestConfigResource extends JsonResource
         $progress = self::stageProgress($this->resource);
         $wizardStages = self::wizardProgress($this->resource);
 
+        $hasCalculated = $this->calculation_run_at !== null
+            || in_array($this->status, [
+                InterestConfigStatus::SUBMITTED,
+                InterestConfigStatus::APPROVED,
+                InterestConfigStatus::DISBURSING,
+                InterestConfigStatus::COMPLETED,
+            ], true);
+
+        if ($hasCalculated && ! array_key_exists('eligible_entries_count', $this->resource->getAttributes())) {
+            $this->resource->loadEntryMetrics();
+        }
+
+        $eligibleMembers = $hasCalculated ? (int) ($this->eligible_entries_count ?? 0) : null;
+        $forfeitedMembers = $hasCalculated ? (int) ($this->forfeited_entries_count ?? 0) : null;
+        $eligibleContributions = $hasCalculated ? round((float) ($this->eligible_contributions_sum ?? 0), 2) : null;
+        $totalInterest = $hasCalculated ? round((float) ($this->eligible_interest_sum ?? 0), 2) : null;
+
         return [
-            'id'                  => $this->id,
-            'year'                => $this->year,
-            'savings_start'       => $this->savings_start?->toDateString(),
-            'savings_end'         => $this->savings_end?->toDateString(),
-            'contribution_close'  => $this->contribution_close?->toDateString(),
-            'rate_type'           => $this->rate_type ?? 'fixed',
-            'rate'                => $this->rate !== null ? (float) $this->rate : null,
-            'ranges'              => $this->ranges->map(fn (InterestConfigRange $r): array => [
+            'id'                     => $this->id,
+            'year'                   => $this->year,
+            'savings_start'          => $this->savings_start?->toDateString(),
+            'savings_end'            => $this->savings_end?->toDateString(),
+            'contribution_close'     => $this->contribution_close?->toDateString(),
+            'rate_type'              => $this->rate_type ?? 'fixed',
+            'rate'                   => $this->rate !== null ? (float) $this->rate : null,
+            'ranges'                 => $this->ranges->map(fn (InterestConfigRange $r): array => [
                 'id'          => $r->id,
                 'from_amount' => (float) $r->from_amount,
                 'to_amount'   => $r->to_amount !== null ? (float) $r->to_amount : null,
                 'rate'        => (float) $r->rate,
                 'order'       => $r->order,
             ])->values()->all(),
-            'rounding'            => $this->rounding,
-            'applies_to'          => $this->applies_to,
-            'selected_member_ids' => $this->applies_to === 'selected'
+            'rounding'               => $this->rounding,
+            'applies_to'             => $this->applies_to,
+            'selected_member_ids'    => $this->applies_to === 'selected'
                 ? $this->selectedMembers->pluck('id')->values()->all()
                 : [],
-            'selected_members'    => $this->applies_to === 'selected'
+            'selected_members'       => $this->applies_to === 'selected'
                 ? $this->selectedMembers->map(fn (User $m): array => [
                     'id'        => $m->id,
                     'member_id' => $m->member_id,
@@ -52,10 +69,14 @@ class InterestConfigResource extends JsonResource
                     'email'     => $m->email,
                 ])->values()->all()
                 : [],
-            'proportional_basis'  => $this->proportional_basis,
-            'status'              => $this->status->value,
-            'status_label'        => $this->status->label(),
-            'current_stage'       => $progress['current_stage'],
+            'proportional_basis'     => $this->proportional_basis,
+            'status'                 => $this->status->value,
+            'status_label'           => $this->status->label(),
+            'eligible_members'       => $eligibleMembers,
+            'forfeited_members'      => $forfeitedMembers,
+            'eligible_contributions' => $eligibleContributions,
+            'total_interest'         => $totalInterest,
+            'current_stage'          => $progress['current_stage'],
             'completed_stages'    => $progress['completed_stages'],
             'stages'              => $progress['stages'],
             'wizard_stages'       => $wizardStages,
@@ -168,10 +189,9 @@ class InterestConfigResource extends JsonResource
             InterestConfigStatus::COMPLETED,
         ], true);
 
-        $isPayoutStarted = in_array($status, [
-            InterestConfigStatus::DISBURSING,
-            InterestConfigStatus::COMPLETED,
-        ], true);
+        // Payout batch is created upon approval inside TransitionInterestConfigAction::approve()
+        $isPayoutBatchCreated = $isApprovedOrLater
+            || ($config->relationLoaded('payouts') ? $config->payouts->isNotEmpty() : $config->payouts()->exists());
 
         $isCalculated = $config->calculation_run_at !== null || $isSubmittedOrLater;
         $isNotified = $config->members_notified_at !== null;
@@ -182,7 +202,7 @@ class InterestConfigResource extends JsonResource
             ! $isCalculated => 'calculation',
             ! $isSubmittedOrLater => 'review',
             $status === InterestConfigStatus::SUBMITTED => 'approval',
-            ! $isPayoutStarted => 'payout',
+            ! $isPayoutBatchCreated => 'payout',
             ! $isNotified => 'notification',
             ! $isCompleted => 'history',
             default => 'completed',
@@ -194,7 +214,7 @@ class InterestConfigResource extends JsonResource
             ['step' => 3, 'key' => 'calculation', 'label' => 'Calculation', 'done' => $isCalculated, 'completed_at' => $config->calculation_run_at?->toIso8601String()],
             ['step' => 4, 'key' => 'review', 'label' => 'Review', 'done' => $isSubmittedOrLater, 'completed_at' => $isSubmittedOrLater ? $config->submitted_at?->toIso8601String() : null],
             ['step' => 5, 'key' => 'approval', 'label' => 'Approval', 'done' => $isApprovedOrLater, 'completed_at' => $isApprovedOrLater ? $config->reviewed_at?->toIso8601String() : null],
-            ['step' => 6, 'key' => 'payout', 'label' => 'Payout', 'done' => $isPayoutStarted, 'completed_at' => $isPayoutStarted ? $config->updated_at?->toIso8601String() : null],
+            ['step' => 6, 'key' => 'payout', 'label' => 'Payout', 'done' => $isPayoutBatchCreated, 'completed_at' => $isPayoutBatchCreated ? ($config->reviewed_at?->toIso8601String() ?? $config->updated_at?->toIso8601String()) : null],
             ['step' => 7, 'key' => 'notification', 'label' => 'Notification', 'done' => $isNotified, 'completed_at' => $config->members_notified_at?->toIso8601String()],
             ['step' => 8, 'key' => 'history', 'label' => 'History', 'done' => $isCompleted && $isNotified, 'completed_at' => ($isCompleted && $isNotified) ? $config->updated_at?->toIso8601String() : null],
         ];
