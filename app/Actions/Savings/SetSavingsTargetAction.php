@@ -36,7 +36,7 @@ final class SetSavingsTargetAction
     public function execute(User $member, string $targetAmount): SavingsMonth
     {
         $target = bcadd($targetAmount, '0', 2);
-        $minimum = bcadd($this->settings->minimumPerPayment(), '0', 2);
+        $minimum = bcadd($this->settings->minimumPerPayment($this->settings->yearForMember($member)), '0', 2);
 
         if (bccomp($target, $minimum, 2) < 0) {
             throw new InvalidSavingsTargetException($minimum);

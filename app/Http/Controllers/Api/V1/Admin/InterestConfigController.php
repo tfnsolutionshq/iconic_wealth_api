@@ -183,7 +183,7 @@ class InterestConfigController extends Controller
 
         return $this->successResponse(
             data: (new InterestConfigResource($config))->resolve(),
-            message: 'Configuration approved. Payout batch created.'
+            message: 'Configuration approved. You can now create the payout batch.'
         );
     }
 

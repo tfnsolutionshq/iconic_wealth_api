@@ -4,16 +4,21 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Api\V1\Admin;
 
+use App\Actions\Admin\Interest\TransitionInterestConfigAction;
 use App\Enums\InterestConfigStatus;
 use App\Enums\InterestPayoutStatus;
 use App\Enums\NotificationEvent;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Admin\Interest\ListInterestHistoryRequest;
+use App\Http\Requests\Admin\Payout\CreatePayoutBatchRequest;
 use App\Http\Requests\Admin\Payout\ListAllPayoutsRequest;
 use App\Http\Requests\Admin\Payout\ListPayoutBatchesRequest;
+use App\Http\Resources\Admin\InterestConfigResource;
 use App\Http\Resources\Admin\InterestPayoutResource;
 use App\Http\Resources\Admin\PayoutBatchResource;
 use App\Models\AuditLog;
 use App\Models\InterestConfig;
+use App\Models\InterestEntry;
 use App\Models\InterestPayout;
 use App\Models\User;
 use App\Services\AuditLogger;
@@ -71,15 +76,7 @@ class InterestPayoutController extends Controller
                 'submittedBy:id,first_name,last_name',
                 'reviewedBy:id,first_name,last_name',
             ])
-            ->withCount([
-                'payouts',
-                'payouts as paid_count'    => fn (Builder $q): Builder => $q->where('status', InterestPayoutStatus::PAID->value),
-                'payouts as failed_count'  => fn (Builder $q): Builder => $q->where('status', InterestPayoutStatus::FAILED->value),
-                'payouts as pending_count' => fn (Builder $q): Builder => $q->where('status', InterestPayoutStatus::PENDING->value),
-            ])
-            ->withSum('payouts as total_savings', 'savings_amount')
-            ->withSum('payouts as total_interest', 'interest_amount')
-            ->withSum('payouts as total_payout', 'total_payout')
+            ->withBatchMetrics()
             ->when($year !== null, fn (Builder $q): Builder => $q->where('year', (int) $year))
             ->when($from !== null, fn (Builder $q): Builder => $q->whereDate('created_at', '>=', $from))
             ->when($to !== null, fn (Builder $q): Builder => $q->whereDate('created_at', '<=', $to))
@@ -161,12 +158,34 @@ class InterestPayoutController extends Controller
         );
     }
 
+    // ── Create payout batch (Stage 6) ─────────────────────────────────────────
+
+    public function store(
+        CreatePayoutBatchRequest $request,
+        InterestConfig $interestConfig,
+        TransitionInterestConfigAction $action
+    ): JsonResponse {
+        /** @var User $actor */
+        $actor = $request->user();
+        $config = $action->createPayoutBatch($actor, $interestConfig);
+
+        return $this->successResponse(
+            data: [
+                'batch'  => (new PayoutBatchResource($config))->resolve(),
+                'config' => (new InterestConfigResource($config))->resolve(),
+            ],
+            message: 'Payout batch created.',
+            code: Response::HTTP_CREATED
+        );
+    }
+
     // ── Batch overview ────────────────────────────────────────────────────────
 
     public function index(ListAllPayoutsRequest $request, InterestConfig $interestConfig): JsonResponse
     {
         abort_unless(
-            in_array($interestConfig->status, [InterestConfigStatus::APPROVED, InterestConfigStatus::DISBURSING, InterestConfigStatus::COMPLETED], true),
+            in_array($interestConfig->status, [InterestConfigStatus::APPROVED, InterestConfigStatus::DISBURSING, InterestConfigStatus::COMPLETED], true)
+                && $interestConfig->payouts()->exists(),
             Response::HTTP_UNPROCESSABLE_ENTITY,
             'No payout batch exists for this configuration yet.'
         );
@@ -216,6 +235,7 @@ class InterestPayoutController extends Controller
         $this->authorize(Permissions::INTEREST_DISBURSE);
 
         abort_unless($interestConfig->status === InterestConfigStatus::APPROVED, Response::HTTP_UNPROCESSABLE_ENTITY, 'Only approved configurations can be disbursed.');
+        abort_unless($interestConfig->payouts()->exists(), Response::HTTP_UNPROCESSABLE_ENTITY, 'Create the payout batch before starting disbursement.');
 
         /** @var User $actor */
         $actor = $request->user();
@@ -353,29 +373,65 @@ class InterestPayoutController extends Controller
 
     // ── History ───────────────────────────────────────────────────────────────
 
-    public function history(InterestConfig $interestConfig): JsonResponse
+    public function history(ListInterestHistoryRequest $request, InterestConfig $interestConfig): JsonResponse
     {
-        $this->authorize(Permissions::INTEREST_DISBURSE);
+        $validated = $request->validated();
+        $search = $validated['search'] ?? null;
+        $perPage = (int) ($validated['per_page'] ?? 15);
 
-        $logs = AuditLog::query()
-            ->where('auditable_type', (new InterestConfig)->getMorphClass())
-            ->where('auditable_id', $interestConfig->id)
-            ->orWhere(function ($q) use ($interestConfig): void {
-                $q->where('auditable_type', (new InterestPayout)->getMorphClass())
-                    ->whereHas('auditable', fn ($q) => $q->where('interest_config_id', $interestConfig->id));
+        $payoutIds = InterestPayout::query()
+            ->where('interest_config_id', $interestConfig->id)
+            ->select('id');
+
+        $entryIds = InterestEntry::query()
+            ->where('interest_config_id', $interestConfig->id)
+            ->select('id');
+
+        $paginated = AuditLog::query()
+            ->where(function (Builder $query) use ($interestConfig, $payoutIds, $entryIds): void {
+                $query
+                    ->where(function (Builder $q) use ($interestConfig): void {
+                        $q->where('auditable_type', (new InterestConfig)->getMorphClass())
+                            ->where('auditable_id', $interestConfig->id);
+                    })
+                    ->orWhere(function (Builder $q) use ($payoutIds): void {
+                        $q->where('auditable_type', (new InterestPayout)->getMorphClass())
+                            ->whereIn('auditable_id', $payoutIds);
+                    })
+                    ->orWhere(function (Builder $q) use ($entryIds): void {
+                        $q->where('auditable_type', (new InterestEntry)->getMorphClass())
+                            ->whereIn('auditable_id', $entryIds);
+                    });
+            })
+            ->when(is_string($search) && trim($search) !== '', function (Builder $query) use ($search): void {
+                $like = '%'.trim($search).'%';
+                $query->where(function (Builder $sub) use ($like): void {
+                    $sub->where('action', 'like', $like)
+                        ->orWhereHas('actor', fn (Builder $u): Builder => $u
+                            ->where('first_name', 'like', $like)
+                            ->orWhere('last_name', 'like', $like)
+                        );
+                });
             })
             ->with('actor:id,first_name,last_name')
             ->latest()
-            ->get();
+            ->paginate($perPage);
 
         return $this->successResponse(
-            data: $logs->map(fn (AuditLog $log) => [
+            data: collect($paginated->items())->map(fn (AuditLog $log): array => [
+                'id'         => $log->id,
                 'action'     => $log->action,
                 'actor'      => $log->actor ? $log->actor->full_name : 'System',
                 'payload'    => $log->payload,
                 'created_at' => $log->created_at?->toIso8601String(),
-            ]),
-            message: 'History retrieved.'
+            ])->values()->all(),
+            message: 'History retrieved.',
+            meta: [
+                'current_page' => $paginated->currentPage(),
+                'per_page'     => $paginated->perPage(),
+                'last_page'    => $paginated->lastPage(),
+                'total'        => $paginated->total(),
+            ],
         );
     }
 

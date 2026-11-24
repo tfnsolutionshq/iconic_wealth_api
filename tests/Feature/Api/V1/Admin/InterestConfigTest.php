@@ -382,7 +382,7 @@ class InterestConfigTest extends TestCase
             ->assertJsonPath('data.completed_stages', ['configure', 'calculate', 'submit'])
             ->assertJsonPath('data.stages.3.status', 'current');
 
-        // 4. Approved by second admin (payout batch created): payout wizard stage is completed, notification is current
+        // 4. Approved by second admin: approval completed, payout batch NOT yet created so payout is current
         $this->actingAs($approver)
             ->postJson(self::INTEREST_URL."/{$configId}/approve")
             ->assertOk()
@@ -392,9 +392,20 @@ class InterestConfigTest extends TestCase
             ->assertJsonPath('data.wizard_stages.4.key', 'approval')
             ->assertJsonPath('data.wizard_stages.4.status', 'completed')
             ->assertJsonPath('data.wizard_stages.5.key', 'payout')
-            ->assertJsonPath('data.wizard_stages.5.status', 'completed')
+            ->assertJsonPath('data.wizard_stages.5.status', 'current')
             ->assertJsonPath('data.wizard_stages.6.key', 'notification')
-            ->assertJsonPath('data.wizard_stages.6.status', 'current');
+            ->assertJsonPath('data.wizard_stages.6.status', 'pending');
+
+        // 4b. Creating the payout batch marks Stage 6 (payout) as completed and Stage 7 (notification) as current
+        $this->actingAs($submitter)
+            ->postJson(self::INTEREST_URL."/{$configId}/payouts")
+            ->assertCreated()
+            ->assertJsonPath('data.batch.batch_code', 'PB-2026-12')
+            ->assertJsonPath('data.batch.members_count', 1)
+            ->assertJsonPath('data.config.wizard_stages.5.key', 'payout')
+            ->assertJsonPath('data.config.wizard_stages.5.status', 'completed')
+            ->assertJsonPath('data.config.wizard_stages.6.key', 'notification')
+            ->assertJsonPath('data.config.wizard_stages.6.status', 'current');
 
         // 5. Completed: current_stage = completed, all 5 stages completed
         $config = InterestConfig::findOrFail($configId);
@@ -683,9 +694,10 @@ class InterestConfigTest extends TestCase
         $this->assertFalse(app(\App\Services\InAppNotifier::class)->isEmailEnabled(NotificationEvent::YEAR_END_ANNOUNCEMENT));
     }
 
-    public function test_can_delete_draft_or_rejected_interest_config_and_blocks_locked_or_unauthorized(): void
+    public function test_can_delete_interest_config_in_any_status_including_with_payouts_and_blocks_unauthorized(): void
     {
         $admin = $this->superAdmin();
+        $approver = $this->superAdmin();
         $staffWithoutPerm = User::factory()->staff()->create();
         $member = $this->createMemberWithSavings(2026, 25000);
 
@@ -706,24 +718,22 @@ class InterestConfigTest extends TestCase
 
         $configId = $createResp->json('data.id');
         $this->actingAs($admin)->postJson(self::INTEREST_URL."/{$configId}/calculate")->assertOk();
+        $this->actingAs($admin)->postJson(self::INTEREST_URL."/{$configId}/submit")->assertOk();
+        $this->actingAs($approver)->postJson(self::INTEREST_URL."/{$configId}/approve")->assertOk();
+        $this->actingAs($admin)->postJson(self::INTEREST_URL."/{$configId}/payouts")->assertCreated();
+        $this->actingAs($admin)->postJson(self::INTEREST_URL."/{$configId}/payouts/disburse")->assertOk();
 
         // Unauthorized -> 403
         $this->actingAs($staffWithoutPerm)->deleteJson(self::INTEREST_URL."/{$configId}")->assertForbidden();
 
-        // Submitted config cannot be deleted -> 403
-        $this->actingAs($admin)->postJson(self::INTEREST_URL."/{$configId}/submit")->assertOk();
-        $this->actingAs($admin)->deleteJson(self::INTEREST_URL."/{$configId}")->assertForbidden();
-
-        // Rejected config CAN be deleted, cleaning up ranges/entries/selected members and auditing
-        $approver = $this->superAdmin();
-        $this->actingAs($approver)->postJson(self::INTEREST_URL."/{$configId}/reject", ['note' => 'Fix range'])->assertOk();
-
+        // Deleting config in disbursing status (with existing payouts) succeeds and cleans up all child rows
         $this->actingAs($admin)
             ->deleteJson(self::INTEREST_URL."/{$configId}")
             ->assertOk()
             ->assertJsonPath('success', true);
 
         $this->assertDatabaseMissing('interest_configs', ['id' => $configId]);
+        $this->assertDatabaseMissing('interest_payouts', ['interest_config_id' => $configId]);
         $this->assertDatabaseMissing('interest_entries', ['interest_config_id' => $configId]);
         $this->assertDatabaseMissing('interest_config_ranges', ['interest_config_id' => $configId]);
         $this->assertDatabaseMissing('interest_config_members', ['interest_config_id' => $configId]);

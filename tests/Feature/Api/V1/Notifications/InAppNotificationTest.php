@@ -10,6 +10,7 @@ use App\Enums\SavingsMonthStatus;
 use App\Models\InAppNotification;
 use App\Models\NotificationSetting;
 use App\Models\SavingsContribution;
+use App\Models\SavingsCycle;
 use App\Models\User;
 use App\Support\Roles;
 use Database\Seeders\NotificationSettingSeeder;
@@ -36,6 +37,16 @@ class InAppNotificationTest extends TestCase
         $this->seed(SavingsSettingSeeder::class);
         $this->seed(NotificationSettingSeeder::class);
 
+        SavingsCycle::query()->firstOrCreate(
+            ['year' => 2026],
+            [
+                'minimum_per_payment'         => '10000.00',
+                'platform_charge_per_payment' => '100.00',
+                'mid_year_cutoff_month'       => 'September',
+                'payout_date'                 => '2026-12-14',
+            ]
+        );
+
         Http::preventStrayRequests();
         Http::fake([
             'api.paystack.co/transaction/initialize' => fn ($request) => Http::response([
@@ -58,7 +69,12 @@ class InAppNotificationTest extends TestCase
 
     private function member(string $approvedAt = '2026-01-05 09:00:00'): User
     {
-        $member = User::factory()->member()->create(['approved_at' => $approvedAt]);
+        $cycle = SavingsCycle::forYear(2026);
+
+        $member = User::factory()->member()->create([
+            'approved_at'      => $approvedAt,
+            'savings_cycle_id' => $cycle?->id,
+        ]);
         $member->assignRole(Roles::MEMBER);
 
         return $member;

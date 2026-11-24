@@ -50,6 +50,7 @@ class User extends Authenticatable
         'password',
         'approved_by_id',
         'approved_at',
+        'savings_cycle_id',
         'rejected_by_id',
         'rejected_at',
         'rejection_reason',
@@ -106,6 +107,11 @@ class User extends Authenticatable
     public function approvedBy(): BelongsTo
     {
         return $this->belongsTo(self::class, 'approved_by_id');
+    }
+
+    public function savingsCycle(): BelongsTo
+    {
+        return $this->belongsTo(SavingsCycle::class, 'savings_cycle_id');
     }
 
     public function rejectedBy(): BelongsTo

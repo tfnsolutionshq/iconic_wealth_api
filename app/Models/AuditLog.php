@@ -83,7 +83,7 @@ class AuditLog extends Model
             || str_starts_with($action, 'roles.')
             || str_starts_with($action, 'staff.role')
             || str_starts_with($action, 'permission')
-            || $action === 'staff.created'
+            || in_array($action, ['staff.created', 'staff.suspended', 'staff.reinstated'], true)
         ) {
             return AuditLogType::ROLES->value;
         }
@@ -117,6 +117,9 @@ class AuditLog extends Model
             'member.approved' => 'Approved member record',
             'member.rejected' => 'Rejected member record',
             'member.suspended' => 'Suspended member record',
+            'member.reinstated' => 'Reinstated member record',
+            'staff.suspended' => 'Suspended staff account',
+            'staff.reinstated' => 'Reinstated staff account',
             'member.updated' => 'Edited member details',
             'member.edited' => 'Edited member details',
             'staff.role-assigned' => 'Assigned staff role',

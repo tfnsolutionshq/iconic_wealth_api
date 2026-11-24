@@ -8,6 +8,7 @@ use App\Actions\Savings\AutoLockSavingsMonthsAction;
 use App\Actions\Savings\ConfirmSavingsContributionAction;
 use App\Enums\SavingsMonthStatus;
 use App\Models\SavingsContribution;
+use App\Models\SavingsCycle;
 use App\Models\SavingsMonth;
 use App\Models\User;
 use App\Services\PaystackService;
@@ -35,6 +36,16 @@ class CatchUpSavingsTest extends TestCase
 
         $this->seed(RolePermissionSeeder::class);
         $this->seed(SavingsSettingSeeder::class);
+
+        SavingsCycle::query()->firstOrCreate(
+            ['year' => 2026],
+            [
+                'minimum_per_payment'         => '10000.00',
+                'platform_charge_per_payment' => '100.00',
+                'mid_year_cutoff_month'       => 'September',
+                'payout_date'                 => '2026-12-14',
+            ]
+        );
 
         $this->fakePaystack();
     }
@@ -91,8 +102,11 @@ class CatchUpSavingsTest extends TestCase
 
     private function member(string $approvedAt): User
     {
+        $cycle = SavingsCycle::forYear(2026);
+
         $member = User::factory()->member()->create([
-            'approved_at' => $approvedAt,
+            'approved_at'      => $approvedAt,
+            'savings_cycle_id' => $cycle?->id,
         ]);
 
         $member->assignRole(Roles::MEMBER);

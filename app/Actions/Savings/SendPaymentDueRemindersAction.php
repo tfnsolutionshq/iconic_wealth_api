@@ -34,8 +34,6 @@ final class SendPaymentDueRemindersAction
             return 0;
         }
 
-        $globalMinimum = $this->settings->minimumPerPayment();
-
         $months = SavingsMonth::query()
             ->active()
             ->whereHas('member', fn ($q) => $q->active())
@@ -55,6 +53,10 @@ final class SendPaymentDueRemindersAction
             if ($savingsMonth->member === null) {
                 continue;
             }
+
+            $globalMinimum = $this->settings->minimumPerPayment(
+                $this->settings->yearForMember($savingsMonth->member)
+            );
 
             $deadline = $savingsMonth->deadline();
             $daysLeft = (int) $today->diffInDays($deadline->copy()->startOfDay(), false);

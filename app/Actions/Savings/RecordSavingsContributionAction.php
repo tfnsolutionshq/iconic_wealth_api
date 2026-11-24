@@ -54,7 +54,7 @@ final class RecordSavingsContributionAction
             throw new SavingsCycleNotStartedException($targetYear);
         }
 
-        $charge = bcadd($this->settings->platformChargePerPayment(), '0', 2);
+        $charge = bcadd($this->settings->platformChargePerPayment($this->settings->yearForMember($member)), '0', 2);
         $gross = bcadd($amount, '0', 2);
         $net = bcsub($gross, $charge, 2);
 
@@ -63,7 +63,7 @@ final class RecordSavingsContributionAction
         }
 
         if ($this->periods->isCatchUpMonth($member, $targetYear, $targetMonthNum)) {
-            $globalMinimum = bcadd($this->settings->minimumPerPayment(), '0', 2);
+            $globalMinimum = bcadd($this->settings->minimumPerPayment($this->settings->yearForMember($member)), '0', 2);
 
             if (bccomp($net, $globalMinimum, 2) < 0) {
                 throw new InvalidContributionAmountException(

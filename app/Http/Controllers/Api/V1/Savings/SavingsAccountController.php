@@ -10,6 +10,7 @@ use App\Actions\Savings\SetSavingsTargetAction;
 use App\Actions\Savings\VerifySavingsContributionAction;
 use App\Enums\SavingsContributionStatus;
 use App\Enums\SavingsMonthStatus;
+use App\Exceptions\SavingsCycleNotAssignedException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Savings\ListSavingsContributionsRequest;
 use App\Http\Requests\Savings\ListSavingsMonthsRequest;
@@ -47,6 +48,7 @@ class SavingsAccountController extends Controller
         $activeMonth = $periods->activeMonth($member);
         $activeMonth?->setRelation('member', $member);
         $year = (int) now()->format('Y');
+        $cycleYear = $periods->resolveCycleYear($member, $year);
         $nextPeriod = $this->nextPeriod($member, $activeMonth, $periods);
 
         $isCatchUp = $activeMonth !== null
@@ -61,10 +63,10 @@ class SavingsAccountController extends Controller
                     : (new SavingsMonthResource($activeMonth))->resolve(),
                 'next_period' => $nextPeriod,
                 'summary' => $this->summary($member, $year),
-                'payout_journey' => $this->payoutJourney($member, $year, $settings),
+                'payout_journey' => $this->payoutJourney($member, $year, $cycleYear, $settings),
                 'settings' => [
-                    'minimum_per_payment' => $settings->minimumPerPayment(),
-                    'platform_charge_per_payment' => $settings->platformChargePerPayment(),
+                    'minimum_per_payment' => $settings->minimumPerPayment($cycleYear),
+                    'platform_charge_per_payment' => $settings->platformChargePerPayment($cycleYear),
                 ],
             ],
             message: 'Savings account retrieved successfully.'
@@ -340,7 +342,11 @@ class SavingsAccountController extends Controller
             return null;
         }
 
-        [$year, $month] = $periods->startPeriod($member);
+        try {
+            [$year, $month] = $periods->startPeriod($member);
+        } catch (SavingsCycleNotAssignedException) {
+            return null;
+        }
 
         if ($year > (int) now()->format('Y')) {
             return null;
@@ -415,12 +421,12 @@ class SavingsAccountController extends Controller
     /**
      * @return array<string, mixed>
      */
-    private function payoutJourney(User $member, int $year, SavingsSettings $settings): array
+    private function payoutJourney(User $member, int $year, ?int $cycleYear, SavingsSettings $settings): array
     {
         $firstMonth = SavingsCycle::monthName(SavingsCycle::FIRST_MONTH);
         $lastMonth = SavingsCycle::monthName(SavingsCycle::LAST_MONTH);
         $activeMonthName = SavingsCycle::monthName((int) now()->format('n'));
-        $payoutDate = $settings->value(\App\Enums\SavingsRule::PAYOUT_DATE);
+        $payoutDate = $settings->payoutDate($cycleYear);
 
         // Step 1 is active as soon as the member has savings this year
         $hasSavings = $member->savingsMonths()->where('year', $year)->exists();

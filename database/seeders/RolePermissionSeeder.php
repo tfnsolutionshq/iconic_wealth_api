@@ -32,6 +32,7 @@ class RolePermissionSeeder extends Seeder
             Roles::SUPER_ADMIN => Permissions::all(),
             Roles::ADMIN => [
                 ...Permissions::memberManagement(),
+                ...Permissions::staffAccountStatus(),
                 ...Permissions::selfService(),
                 ...Permissions::savingsSettings(),
                 ...Permissions::payoutAccountManagement(),

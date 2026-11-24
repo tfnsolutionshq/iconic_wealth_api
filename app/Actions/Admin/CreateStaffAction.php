@@ -8,11 +8,14 @@ use App\DataTransferObjects\Auth\CreateStaffData;
 use App\Enums\UserStatus;
 use App\Enums\UserType;
 use App\Exceptions\RoleAssignmentException;
+use App\Mail\SystemNotificationMail;
 use App\Models\Role;
 use App\Models\User;
 use App\Services\AuditLogger;
 use App\Support\Roles;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Spatie\Permission\Exceptions\RoleDoesNotExist;
 
@@ -31,16 +34,18 @@ final class CreateStaffAction
             throw new RoleAssignmentException('Only a super administrator can create another super administrator.');
         }
 
-        return DB::transaction(function () use ($actor, $data, $role): User {
+        $nameParts = $this->splitName($data->fullName);
+        $password  = $this->generatePassword();
+
+        return DB::transaction(function () use ($actor, $data, $role, $nameParts, $password): User {
             $staff = User::query()->create([
-                'user_type' => UserType::STAFF,
-                'status' => UserStatus::ACTIVE,
-                'first_name' => $data->firstName,
-                'last_name' => $data->lastName,
-                'email' => $data->email,
-                'phone' => $data->phone,
+                'user_type'         => UserType::STAFF,
+                'status'            => UserStatus::ACTIVE,
+                'first_name'        => $nameParts['first'],
+                'last_name'         => $nameParts['last'],
+                'email'             => $data->email,
                 'email_verified_at' => now(),
-                'password' => $data->password,
+                'password'          => $password,
             ]);
 
             $staff->assignRole($role);
@@ -52,8 +57,39 @@ final class CreateStaffAction
                 payload: ['role' => $role->name],
             );
 
+            Mail::to($data->email)->send(new SystemNotificationMail(
+                recipientName: $data->fullName,
+                subjectLine: 'Your Iconic Wealth Hub staff account',
+                heading: 'Welcome, '.$nameParts['first'].'!',
+                bodyMessage: 'A staff account has been created for you on Iconic Wealth Hub. Use the credentials below to log in.',
+                details: [
+                    'Email'    => $data->email,
+                    'Password' => $password,
+                    'Role'     => ucfirst($role->name),
+                ],
+            ));
+
             return $staff->fresh()->load('roles');
         });
+    }
+
+    /**
+     * @return array{first: string, last: string}
+     */
+    private function splitName(string $fullName): array
+    {
+        $parts = explode(' ', trim($fullName), 2);
+
+        return [
+            'first' => $parts[0],
+            'last'  => $parts[1] ?? '',
+        ];
+    }
+
+    private function generatePassword(): string
+    {
+        // 12-char password: uppercase + lowercase + digits
+        return Str::password(12, letters: true, numbers: true, symbols: false);
     }
 
     private function resolveRole(string $roleName): Role

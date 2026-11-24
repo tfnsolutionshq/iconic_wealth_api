@@ -147,13 +147,10 @@ final class UpsertInterestConfigAction
     }
 
     /**
-     * Deletes an editable (draft or rejected) interest configuration and its preview artifacts.
+     * Deletes an interest configuration in any status along with its payouts, entries, ranges, and member links.
      */
     public function delete(User $actor, InterestConfig $interestConfig): void
     {
-        abort_unless($interestConfig->isEditable(), Response::HTTP_FORBIDDEN, 'Only draft or rejected configurations can be deleted.');
-        abort_if($interestConfig->payouts()->exists(), Response::HTTP_CONFLICT, 'Cannot delete an interest configuration with existing payouts.');
-
         DB::transaction(function () use ($actor, $interestConfig): void {
             $payload = [
                 'year'   => $interestConfig->year,
@@ -162,6 +159,7 @@ final class UpsertInterestConfigAction
 
             $this->auditLogger->log($actor, 'interest.config.deleted', $interestConfig, $payload);
 
+            $interestConfig->payouts()->delete();
             $interestConfig->entries()->delete();
             $interestConfig->ranges()->delete();
             $interestConfig->selectedMembers()->detach();

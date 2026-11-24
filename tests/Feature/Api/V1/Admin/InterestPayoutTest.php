@@ -112,10 +112,79 @@ class InterestPayoutTest extends TestCase
         $this->getJson(self::PAYOUTS_URL)->assertUnauthorized();
         $this->getJson(self::PAYOUTS_URL.'/items')->assertUnauthorized();
         $this->getJson("/api/v1/admin/interest/{$config->id}/payouts")->assertUnauthorized();
+        $this->postJson("/api/v1/admin/interest/{$config->id}/payouts")->assertUnauthorized();
 
         $this->actingAs($staffWithoutPerm)->getJson(self::PAYOUTS_URL)->assertForbidden();
         $this->actingAs($staffWithoutPerm)->getJson(self::PAYOUTS_URL.'/items')->assertForbidden();
         $this->actingAs($staffWithoutPerm)->getJson("/api/v1/admin/interest/{$config->id}/payouts")->assertForbidden();
+        $this->actingAs($staffWithoutPerm)->postJson("/api/v1/admin/interest/{$config->id}/payouts")->assertForbidden();
+    }
+
+    public function test_payout_batch_must_be_created_after_approval_and_blocks_duplicates_or_unapproved(): void
+    {
+        $maker = $this->financeAdmin();
+        $member = User::factory()->member()->create();
+
+        $config = InterestConfig::create([
+            'year'               => 2026,
+            'savings_start'      => '2026-01-01',
+            'savings_end'        => '2026-11-30',
+            'contribution_close' => '2026-12-05',
+            'rate'               => 5.00,
+            'rounding'           => 'naira',
+            'applies_to'         => 'all',
+            'proportional_basis' => true,
+            'status'             => InterestConfigStatus::SUBMITTED,
+            'created_by_id'      => $maker->id,
+            'submitted_by_id'    => $maker->id,
+            'submitted_at'       => now()->subDay(),
+            'calculation_run_at' => now()->subDay(),
+        ]);
+
+        InterestEntry::create([
+            'interest_config_id'  => $config->id,
+            'member_id'           => $member->id,
+            'total_contributions' => '100000.00',
+            'share_percent'       => '100.0000',
+            'applied_rate'        => '5.00',
+            'interest_amount'     => '5000.00',
+            'status'              => InterestEntryStatus::ELIGIBLE,
+        ]);
+
+        // Unapproved config cannot create payout batch -> 422
+        $this->actingAs($maker)
+            ->postJson("/api/v1/admin/interest/{$config->id}/payouts")
+            ->assertStatus(422);
+
+        $config->update(['status' => InterestConfigStatus::APPROVED, 'reviewed_at' => now()]);
+
+        // Approved but batch not yet created: GET .../payouts and disburse return 422
+        $this->actingAs($maker)->getJson("/api/v1/admin/interest/{$config->id}/payouts")->assertStatus(422);
+        $this->actingAs($maker)->postJson("/api/v1/admin/interest/{$config->id}/payouts/disburse")->assertStatus(422);
+
+        // Stage 6: Create payout batch -> 201 and marks payout stage completed
+        $this->actingAs($maker)
+            ->postJson("/api/v1/admin/interest/{$config->id}/payouts")
+            ->assertCreated()
+            ->assertJsonPath('data.batch.batch_code', 'PB-2026-12')
+            ->assertJsonPath('data.batch.members_count', 1)
+            ->assertJsonPath('data.batch.total_payout', 105000)
+            ->assertJsonPath('data.config.wizard_stages.5.key', 'payout')
+            ->assertJsonPath('data.config.wizard_stages.5.status', 'completed')
+            ->assertJsonPath('data.config.wizard_stages.6.key', 'notification')
+            ->assertJsonPath('data.config.wizard_stages.6.status', 'current');
+
+        // Duplicate batch creation is rejected -> 422
+        $this->actingAs($maker)
+            ->postJson("/api/v1/admin/interest/{$config->id}/payouts")
+            ->assertStatus(422);
+
+        // Now GET .../payouts succeeds -> 200
+        $this->actingAs($maker)
+            ->getJson("/api/v1/admin/interest/{$config->id}/payouts")
+            ->assertOk()
+            ->assertJsonCount(1, 'data.payouts')
+            ->assertJsonPath('data.summary.members_in_batch', 1);
     }
 
     public function test_can_list_and_filter_all_payout_batches(): void
@@ -262,5 +331,62 @@ class InterestPayoutTest extends TestCase
             ->assertOk()
             ->assertJsonCount(1, 'data')
             ->assertJsonPath('data.0.interest_config_id', $batch2026->id);
+    }
+
+    public function test_can_retrieve_interest_and_payout_history_scoped_to_config(): void
+    {
+        $maker = $this->financeAdmin('Adaeze', 'Okafor');
+        $staffWithoutPerm = User::factory()->staff()->create();
+
+        $config2026 = $this->createBatchWithPayouts(
+            2026,
+            InterestConfigStatus::DISBURSING,
+            $maker,
+            null,
+            [InterestPayoutStatus::PENDING]
+        );
+        $config2025 = $this->createBatchWithPayouts(
+            2025,
+            InterestConfigStatus::DISBURSING,
+            $maker,
+            null,
+            [InterestPayoutStatus::PENDING]
+        );
+
+        $payout2026 = $config2026->payouts()->firstOrFail();
+        $entry2026 = $config2026->entries()->firstOrFail();
+        $payout2025 = $config2025->payouts()->firstOrFail();
+
+        $logger = app(\App\Services\AuditLogger::class);
+        $logger->log($maker, 'interest.config.approved', $config2026);
+        $logger->log($maker, 'interest.entry.exception-granted', $entry2026);
+        $logger->log($maker, 'interest.payout.failed', $payout2026, ['reason' => 'Timeout']);
+        // Log on another config that must NOT leak into 2026 history
+        $logger->log($maker, 'interest.payout.failed', $payout2025, ['reason' => 'Other year']);
+
+        // Auth checks
+        $this->getJson("/api/v1/admin/interest/{$config2026->id}/history")->assertUnauthorized();
+        $this->actingAs($staffWithoutPerm)->getJson("/api/v1/admin/interest/{$config2026->id}/history")->assertForbidden();
+
+        // Scoped, paginated history returns only config2026 + its entry & payout logs
+        $response = $this->actingAs($maker)
+            ->getJson("/api/v1/admin/interest/{$config2026->id}/history?per_page=10")
+            ->assertOk()
+            ->assertJsonCount(3, 'data')
+            ->assertJsonPath('meta.total', 3);
+
+        $actions = array_column($response->json('data'), 'action');
+        $this->assertEqualsCanonicalizing([
+            'interest.config.approved',
+            'interest.entry.exception-granted',
+            'interest.payout.failed',
+        ], $actions);
+
+        // Search filter works
+        $this->actingAs($maker)
+            ->getJson("/api/v1/admin/interest/{$config2026->id}/history?search=exception-granted")
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.action', 'interest.entry.exception-granted');
     }
 }

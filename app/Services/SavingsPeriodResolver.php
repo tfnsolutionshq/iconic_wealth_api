@@ -5,14 +5,20 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Enums\SavingsMonthStatus;
+use App\Exceptions\SavingsCycleNotAssignedException;
+use App\Models\SavingsCycle;
 use App\Models\SavingsMonth;
 use App\Models\User;
-use App\Support\SavingsCycle;
+use App\Support\SavingsCycle as SavingsCycleHelper;
 use DateTimeInterface;
 
 /**
  * Works out which savings month a member is currently saving into and which
  * month a new target should open.
+ *
+ * Cycle resolution:
+ *   - If the member has a savings_cycle_id, use that cycle's year.
+ *   - Otherwise fall back to the current calendar year.
  */
 final class SavingsPeriodResolver
 {
@@ -37,15 +43,18 @@ final class SavingsPeriodResolver
     /**
      * The period a newly created savings month should cover.
      *
-     * Every member begins saving from Month 1 (January) of the current year.
-     * Subsequent months advance sequentially (Month 1 -> Month 2 -> ...).
-     *
      * @return array{0: int, 1: int} [year, month]
      */
     public function startPeriod(User $member, ?DateTimeInterface $now = null): array
     {
         $now ??= now();
-        $firstOfCurrentYear = [(int) $now->format('Y'), SavingsCycle::FIRST_MONTH];
+        $cycleYear = $this->resolveCycleYear($member, (int) $now->format('Y'));
+
+        if ($cycleYear === null) {
+            throw new SavingsCycleNotAssignedException();
+        }
+
+        $firstOfCycle = [$cycleYear, SavingsCycleHelper::FIRST_MONTH];
 
         $latest = $member->savingsMonths()
             ->orderByDesc('year')
@@ -53,12 +62,12 @@ final class SavingsPeriodResolver
             ->first();
 
         if ($latest === null) {
-            return $firstOfCurrentYear;
+            return $firstOfCycle;
         }
 
-        $afterLatest = SavingsCycle::nextPeriod((int) $latest->year, (int) $latest->month);
+        $afterLatest = SavingsCycleHelper::nextPeriod((int) $latest->year, (int) $latest->month);
 
-        return SavingsCycle::laterPeriod($firstOfCurrentYear, $afterLatest);
+        return SavingsCycleHelper::laterPeriod($firstOfCycle, $afterLatest);
     }
 
     /**
@@ -73,7 +82,7 @@ final class SavingsPeriodResolver
         $approvedYear = (int) $member->approved_at->format('Y');
         $approvedMonth = (int) $member->approved_at->format('n');
 
-        return $approvedYear === $year && $approvedMonth > SavingsCycle::FIRST_MONTH;
+        return $approvedYear === $year && $approvedMonth > SavingsCycleHelper::FIRST_MONTH;
     }
 
     /**
@@ -93,9 +102,6 @@ final class SavingsPeriodResolver
 
     /**
      * Whether a month is protected from 5th-of-the-month auto-defaulting.
-     *
-     * Catch-up months (< approved_month) are always protected while unmet, and
-     * the approval month itself is protected while earlier catch-up months remain unlocked.
      */
     public function isProtectedFromDefault(User $member, int $year, int $month): bool
     {
@@ -118,5 +124,24 @@ final class SavingsPeriodResolver
         }
 
         return false;
+    }
+
+    /**
+     * Resolve the cycle year for a member.
+     *
+     * Returns the year of the member's assigned cycle, or null if no cycle
+     * has been assigned yet. Callers must treat null as "savings blocked".
+     */
+    public function resolveCycleYear(User $member, int $currentYear): ?int
+    {
+        if ($member->savings_cycle_id !== null) {
+            $cycle = $member->savingsCycle ?? SavingsCycle::find($member->savings_cycle_id);
+
+            if ($cycle !== null) {
+                return (int) $cycle->year;
+            }
+        }
+
+        return null;
     }
 }

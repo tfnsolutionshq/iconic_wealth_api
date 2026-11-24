@@ -87,8 +87,6 @@ final class TransitionInterestConfigAction
                 'reviewed_at'    => now(),
             ]);
 
-            $this->createPayoutBatch($interestConfig, $actor);
-
             $this->auditLogger->log($actor, 'interest.config.approved', $interestConfig);
         });
 
@@ -98,12 +96,70 @@ final class TransitionInterestConfigAction
                 event: 'interest_approved',
                 category: 'interest',
                 title: "Interest {$interestConfig->year} approved",
-                message: "{$actor->full_name} approved the {$interestConfig->year} interest configuration and created the payout batch.",
+                message: "{$actor->full_name} approved the {$interestConfig->year} interest configuration. You can now create the payout batch.",
                 data: ['interest_config_id' => $interestConfig->id, 'year' => $interestConfig->year],
             );
         }
 
         return $interestConfig->fresh(self::CONFIG_RELATIONS);
+    }
+
+    /**
+     * Generates the Stage 6 payout batch from an approved interest configuration.
+     */
+    public function createPayoutBatch(User $actor, InterestConfig $interestConfig): InterestConfig
+    {
+        abort_unless(
+            $interestConfig->status === InterestConfigStatus::APPROVED,
+            Response::HTTP_UNPROCESSABLE_ENTITY,
+            'Configuration must be approved before creating a payout batch.'
+        );
+
+        abort_if(
+            $interestConfig->payouts()->exists(),
+            Response::HTTP_UNPROCESSABLE_ENTITY,
+            'Payout batch has already been created for this configuration.'
+        );
+
+        $entries = $interestConfig->entries()
+            ->whereIn('status', [InterestEntryStatus::ELIGIBLE->value, InterestEntryStatus::EXCEPTION->value])
+            ->with('member.payoutBankAccount')
+            ->get();
+
+        abort_if(
+            $entries->isEmpty(),
+            Response::HTTP_UNPROCESSABLE_ENTITY,
+            'No eligible members to include in the payout batch.'
+        );
+
+        DB::transaction(function () use ($interestConfig, $entries, $actor): void {
+            foreach ($entries as $entry) {
+                $account = $entry->member->payoutBankAccount;
+                $snapshot = $account
+                    ? $account->bank_name.' •••• '.substr($account->account_number, -4)
+                    : null;
+
+                InterestPayout::create([
+                    'interest_config_id'      => $interestConfig->id,
+                    'interest_entry_id'       => $entry->id,
+                    'member_id'               => $entry->member_id,
+                    'savings_amount'          => $entry->total_contributions,
+                    'interest_amount'         => $entry->interest_amount,
+                    'total_payout'            => bcadd((string) $entry->total_contributions, (string) $entry->interest_amount, 2),
+                    'status'                  => InterestPayoutStatus::PENDING,
+                    'payout_account_snapshot' => $snapshot,
+                ]);
+            }
+
+            $this->auditLogger->log($actor, 'interest.payout.batch-created', $interestConfig, [
+                'year'             => $interestConfig->year,
+                'members_in_batch' => $entries->count(),
+            ]);
+        });
+
+        return $interestConfig->fresh(self::CONFIG_RELATIONS)
+            ->loadEntryMetrics()
+            ->loadBatchMetrics();
     }
 
     public function reject(User $actor, InterestConfig $interestConfig, string $note): InterestConfig
@@ -294,35 +350,5 @@ final class TransitionInterestConfigAction
             'forfeited_notified'  => $forfeitedCount,
             'members_notified_at' => $interestConfig->fresh()->members_notified_at?->toIso8601String() ?? now()->toIso8601String(),
         ];
-    }
-
-    private function createPayoutBatch(InterestConfig $config, User $actor): void
-    {
-        $entries = $config->entries()
-            ->whereIn('status', [InterestEntryStatus::ELIGIBLE->value, InterestEntryStatus::EXCEPTION->value])
-            ->with('member.payoutBankAccount')
-            ->get();
-
-        foreach ($entries as $entry) {
-            $account = $entry->member->payoutBankAccount;
-            $snapshot = $account
-                ? $account->bank_name.' •••• '.substr($account->account_number, -4)
-                : null;
-
-            InterestPayout::create([
-                'interest_config_id'      => $config->id,
-                'interest_entry_id'       => $entry->id,
-                'member_id'               => $entry->member_id,
-                'savings_amount'          => $entry->total_contributions,
-                'interest_amount'         => $entry->interest_amount,
-                'total_payout'            => bcadd((string) $entry->total_contributions, (string) $entry->interest_amount, 2),
-                'status'                  => InterestPayoutStatus::PENDING,
-                'payout_account_snapshot' => $snapshot,
-            ]);
-        }
-
-        $this->auditLogger->log($actor, 'interest.payout.batch-created', $config, [
-            'members_in_batch' => $entries->count(),
-        ]);
     }
 }

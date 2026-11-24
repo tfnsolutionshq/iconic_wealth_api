@@ -189,9 +189,18 @@ class InterestConfigResource extends JsonResource
             InterestConfigStatus::COMPLETED,
         ], true);
 
-        // Payout batch is created upon approval inside TransitionInterestConfigAction::approve()
-        $isPayoutBatchCreated = $isApprovedOrLater
-            || ($config->relationLoaded('payouts') ? $config->payouts->isNotEmpty() : $config->payouts()->exists());
+        // Payout stage is completed only once the payout batch rows have actually been created
+        $hasPayouts = match (true) {
+            array_key_exists('payouts_exists', $config->getAttributes()) => (bool) $config->payouts_exists,
+            array_key_exists('payouts_count', $config->getAttributes()) => (int) $config->payouts_count > 0,
+            $config->relationLoaded('payouts') => $config->payouts->isNotEmpty(),
+            default => $config->payouts()->exists(),
+        };
+
+        $isPayoutBatchCreated = $hasPayouts || in_array($status, [
+            InterestConfigStatus::DISBURSING,
+            InterestConfigStatus::COMPLETED,
+        ], true);
 
         $isCalculated = $config->calculation_run_at !== null || $isSubmittedOrLater;
         $isNotified = $config->members_notified_at !== null;

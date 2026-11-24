@@ -7,6 +7,7 @@ namespace Tests\Feature\Api\V1\Savings;
 use App\Enums\SavingsContributionStatus;
 use App\Enums\SavingsMonthStatus;
 use App\Models\SavingsContribution;
+use App\Models\SavingsCycle;
 use App\Models\SavingsMonth;
 use App\Models\User;
 use App\Services\PaystackService;
@@ -40,6 +41,16 @@ class SavingsAccountTest extends TestCase
         $this->seed(RolePermissionSeeder::class);
         $this->seed(SavingsSettingSeeder::class);
 
+        SavingsCycle::query()->firstOrCreate(
+            ['year' => 2026],
+            [
+                'minimum_per_payment'         => '10000.00',
+                'platform_charge_per_payment' => '100.00',
+                'mid_year_cutoff_month'       => 'September',
+                'payout_date'                 => '2026-12-14',
+            ]
+        );
+
         $this->fakePaystack();
     }
 
@@ -55,11 +66,16 @@ class SavingsAccountTest extends TestCase
         Carbon::setTestNow(Carbon::parse($dateTime));
     }
 
-    private function member(?string $approvedAt = null): User
+    private function member(?string $approvedAt = null, ?int $cycleYear = 2026): User
     {
-        $member = User::factory()->member()->create(
-            $approvedAt === null ? [] : ['approved_at' => $approvedAt]
-        );
+        $cycle = $cycleYear !== null ? SavingsCycle::forYear($cycleYear) : null;
+
+        $attributes = array_filter([
+            'approved_at'      => $approvedAt,
+            'savings_cycle_id' => $cycle?->id,
+        ], fn ($v) => $v !== null);
+
+        $member = User::factory()->member()->create($attributes);
 
         $member->assignRole(Roles::MEMBER);
 
@@ -767,5 +783,36 @@ class SavingsAccountTest extends TestCase
 
         $this->assertMatchesRegularExpression($pattern, (string) $member->savingsMonths()->firstOrFail()->id);
         $this->assertMatchesRegularExpression($pattern, (string) $member->savingsContributions()->firstOrFail()->id);
+    }
+
+    public function test_unassigned_member_can_view_summary_with_null_next_period(): void
+    {
+        $member = $this->member(approvedAt: '2026-10-15 09:00:00', cycleYear: null);
+
+        $this->authed($member)
+            ->getJson(self::SUMMARY)
+            ->assertOk()
+            ->assertJsonPath('data.active_month', null)
+            ->assertJsonPath('data.next_period', null);
+    }
+
+    public function test_unassigned_member_cannot_set_savings_target(): void
+    {
+        $member = $this->member(approvedAt: '2026-10-15 09:00:00', cycleYear: null);
+
+        $this->authed($member)
+            ->postJson(self::TARGET, ['target_amount' => 20000])
+            ->assertStatus(422)
+            ->assertJsonPath('errors.code.0', 'savings_cycle_not_assigned');
+    }
+
+    public function test_unassigned_member_cannot_contribute(): void
+    {
+        $member = $this->member(approvedAt: '2026-10-15 09:00:00', cycleYear: null);
+
+        $this->authed($member)
+            ->postJson(self::CONTRIBUTIONS, ['amount' => 10100])
+            ->assertStatus(422)
+            ->assertJsonPath('errors.code.0', 'savings_cycle_not_assigned');
     }
 }

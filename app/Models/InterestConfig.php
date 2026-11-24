@@ -6,6 +6,7 @@ namespace App\Models;
 
 use App\Enums\InterestConfigStatus;
 use App\Enums\InterestEntryStatus;
+use App\Enums\InterestPayoutStatus;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
@@ -106,6 +107,7 @@ class InterestConfig extends Model
     public function scopeWithEntryMetrics(Builder $query): Builder
     {
         return $query
+            ->withExists('payouts')
             ->withCount(self::entryCountDefinitions())
             ->withSum(self::entrySumDefinition('total_contributions'), 'total_contributions')
             ->withSum(self::entrySumDefinition('interest_amount'), 'interest_amount');
@@ -117,9 +119,47 @@ class InterestConfig extends Model
     public function loadEntryMetrics(): self
     {
         return $this
+            ->loadExists('payouts')
             ->loadCount(self::entryCountDefinitions())
             ->loadSum(self::entrySumDefinition('total_contributions'), 'total_contributions')
             ->loadSum(self::entrySumDefinition('interest_amount'), 'interest_amount');
+    }
+
+    /**
+     * Eagerly attaches payout batch counts and amount totals in SQL.
+     */
+    public function scopeWithBatchMetrics(Builder $query): Builder
+    {
+        return $query
+            ->withCount(self::batchCountDefinitions())
+            ->withSum('payouts as total_savings', 'savings_amount')
+            ->withSum('payouts as total_interest', 'interest_amount')
+            ->withSum('payouts as total_payout', 'total_payout');
+    }
+
+    /**
+     * Loads payout batch counts and amount totals onto a single model instance.
+     */
+    public function loadBatchMetrics(): self
+    {
+        return $this
+            ->loadCount(self::batchCountDefinitions())
+            ->loadSum('payouts as total_savings', 'savings_amount')
+            ->loadSum('payouts as total_interest', 'interest_amount')
+            ->loadSum('payouts as total_payout', 'total_payout');
+    }
+
+    /**
+     * @return array<int|string, mixed>
+     */
+    private static function batchCountDefinitions(): array
+    {
+        return [
+            'payouts',
+            'payouts as paid_count'    => fn (Builder $q): Builder => $q->where('status', InterestPayoutStatus::PAID->value),
+            'payouts as failed_count'  => fn (Builder $q): Builder => $q->where('status', InterestPayoutStatus::FAILED->value),
+            'payouts as pending_count' => fn (Builder $q): Builder => $q->where('status', InterestPayoutStatus::PENDING->value),
+        ];
     }
 
     /**

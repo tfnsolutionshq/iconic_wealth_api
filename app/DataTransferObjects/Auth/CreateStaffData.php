@@ -7,11 +7,8 @@ namespace App\DataTransferObjects\Auth;
 readonly class CreateStaffData
 {
     public function __construct(
-        public string $firstName,
-        public string $lastName,
+        public string $fullName,
         public string $email,
-        public string $phone,
-        public string $password,
         public string $role,
     ) {
     }
@@ -22,11 +19,8 @@ readonly class CreateStaffData
     public static function fromArray(array $data): self
     {
         return new self(
-            firstName: trim((string) $data['first_name']),
-            lastName: trim((string) $data['last_name']),
+            fullName: trim((string) $data['full_name']),
             email: strtolower(trim((string) $data['email'])),
-            phone: (string) $data['phone'],
-            password: (string) $data['password'],
             role: (string) $data['role'],
         );
     }

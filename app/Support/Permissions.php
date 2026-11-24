@@ -16,6 +16,12 @@ final class Permissions
 
     public const MEMBERS_SUSPEND = 'members:suspend';
 
+    public const MEMBERS_REINSTATE = 'members:reinstate';
+
+    public const STAFF_SUSPEND = 'staff:suspend';
+
+    public const STAFF_REINSTATE = 'staff:reinstate';
+
     public const STAFF_VIEW_ANY = 'staff:view-any';
 
     public const STAFF_CREATE = 'staff:create';
@@ -113,6 +119,9 @@ final class Permissions
             self::MEMBERS_APPROVE,
             self::MEMBERS_REJECT,
             self::MEMBERS_SUSPEND,
+            self::MEMBERS_REINSTATE,
+            self::STAFF_SUSPEND,
+            self::STAFF_REINSTATE,
             self::STAFF_VIEW_ANY,
             self::STAFF_CREATE,
             self::STAFF_ASSIGN_ROLE,
@@ -175,6 +184,20 @@ final class Permissions
             self::MEMBERS_APPROVE,
             self::MEMBERS_REJECT,
             self::MEMBERS_SUSPEND,
+            self::MEMBERS_REINSTATE,
+        ];
+    }
+
+    /**
+     * Suspend / reinstate capabilities over platform (staff) accounts.
+     *
+     * @return list<string>
+     */
+    public static function staffAccountStatus(): array
+    {
+        return [
+            self::STAFF_SUSPEND,
+            self::STAFF_REINSTATE,
         ];
     }
 

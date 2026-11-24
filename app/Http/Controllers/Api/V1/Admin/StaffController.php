@@ -37,10 +37,8 @@ class StaffController extends Controller
                     $like = '%'.$search.'%';
 
                     return $query->where(function (Builder $query) use ($like): void {
-                        $query->where('first_name', 'like', $like)
-                            ->orWhere('last_name', 'like', $like)
-                            ->orWhere('email', 'like', $like)
-                            ->orWhere('phone', 'like', $like);
+                        $query->whereRaw('CONCAT(first_name, \' \', last_name) LIKE ?', [$like])
+                            ->orWhere('email', 'like', $like);
                     });
                 }
             )

@@ -11,6 +11,7 @@ use App\Http\Controllers\Api\V1\Admin\ReportController;
 use App\Http\Controllers\Api\V1\Admin\TestimonialController;
 use App\Http\Controllers\Api\V1\Admin\RoleController;
 use App\Http\Controllers\Api\V1\Admin\RolePermissionController;
+use App\Http\Controllers\Api\V1\Admin\SavingsCycleController;
 use App\Http\Controllers\Api\V1\Admin\SavingsDashboardController;
 use App\Http\Controllers\Api\V1\Admin\TransactionController;
 use App\Http\Controllers\Api\V1\Admin\WalletWithdrawalController;
@@ -159,7 +160,9 @@ Route::prefix('v1')->group(function (): void {
             Route::get('members/{member}', [MemberController::class, 'show'])->name('admin.members.show');
             Route::post('members/{member}/approve', [MemberController::class, 'approve'])->name('admin.members.approve');
             Route::post('members/{member}/reject', [MemberController::class, 'reject'])->name('admin.members.reject');
+            // suspend / reinstate work for both members and staff accounts
             Route::post('members/{member}/suspend', [MemberController::class, 'suspend'])->name('admin.members.suspend');
+            Route::post('members/{member}/reinstate', [MemberController::class, 'reinstate'])->name('admin.members.reinstate');
 
             Route::prefix('staff')->group(function (): void {
                 Route::get('/', [StaffController::class, 'index'])->name('admin.staff.index');
@@ -181,6 +184,10 @@ Route::prefix('v1')->group(function (): void {
                 Route::get('{announcement}', [AnnouncementController::class, 'show'])->name('admin.announcements.show');
                 Route::delete('{announcement}', [AnnouncementController::class, 'destroy'])->name('admin.announcements.destroy');
             });
+
+            Route::get('savings-cycles', [SavingsCycleController::class, 'index'])->name('admin.savings-cycles.index');
+            Route::post('savings-cycles', [SavingsCycleController::class, 'upsert'])->name('admin.savings-cycles.upsert');
+            Route::get('savings-cycles/{savingsCycle}', [SavingsCycleController::class, 'show'])->name('admin.savings-cycles.show');
 
             Route::get('savings-settings/change-requests', [SavingsSettingChangeRequestController::class, 'index'])
                 ->name('admin.savings-settings.index');
@@ -222,6 +229,7 @@ Route::prefix('v1')->group(function (): void {
                 Route::post('{interestConfig}/entries/{entry}/exception', [InterestConfigController::class, 'grantException'])->name('admin.interest.entries.exception');
                 Route::post('{interestConfig}/notify', [InterestConfigController::class, 'notifyMembers'])->name('admin.interest.notify');
                 Route::get('{interestConfig}/payouts', [InterestPayoutController::class, 'index'])->name('admin.interest.payouts.index');
+                Route::post('{interestConfig}/payouts', [InterestPayoutController::class, 'store'])->name('admin.interest.payouts.store');
                 Route::post('{interestConfig}/payouts/disburse', [InterestPayoutController::class, 'disburse'])->name('admin.interest.payouts.disburse');
                 Route::post('{interestConfig}/payouts/{payout}/retry', [InterestPayoutController::class, 'retry'])->name('admin.interest.payouts.retry');
                 Route::post('{interestConfig}/payouts/{payout}/mark-paid', [InterestPayoutController::class, 'markPaid'])->name('admin.interest.payouts.mark-paid');

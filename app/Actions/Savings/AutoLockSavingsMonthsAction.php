@@ -41,7 +41,6 @@ final class AutoLockSavingsMonthsAction
 
         [$year, $month] = SavingsCycle::lastLockablePeriod($now);
         $cutoffKey = SavingsCycle::periodKey($year, $month);
-        $globalMinimum = $this->settings->minimumPerPayment();
 
         $months = SavingsMonth::query()
             ->active()
@@ -60,6 +59,9 @@ final class AutoLockSavingsMonthsAction
         $defaulted = 0;
 
         foreach ($months as $savingsMonth) {
+            $globalMinimum = $this->settings->minimumPerPayment(
+                $savingsMonth->member !== null ? $this->settings->yearForMember($savingsMonth->member) : null
+            );
             if ($savingsMonth->minimumMet($globalMinimum)) {
                 $status = SavingsMonthStatus::LOCKED;
             } elseif ($savingsMonth->member !== null && $this->periods->isProtectedFromDefault(

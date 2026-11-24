@@ -2,16 +2,16 @@
 
 declare(strict_types=1);
 
-namespace App\Http\Requests\Admin;
+namespace App\Http\Requests\Admin\Payout;
 
 use App\Support\Permissions;
 use Illuminate\Foundation\Http\FormRequest;
 
-class SuspendMemberRequest extends FormRequest
+class CreatePayoutBatchRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return $this->user()?->can(Permissions::MEMBERS_SUSPEND) ?? false;
+        return $this->user()?->can(Permissions::INTEREST_DISBURSE) ?? false;
     }
 
     /**
@@ -19,8 +19,6 @@ class SuspendMemberRequest extends FormRequest
      */
     public function rules(): array
     {
-        return [
-            'reason' => ['required', 'string', 'max:500'],
-        ];
+        return [];
     }
 }

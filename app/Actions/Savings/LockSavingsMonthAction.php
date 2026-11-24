@@ -49,7 +49,7 @@ final class LockSavingsMonthAction
             );
         }
 
-        $globalMinimum = $this->settings->minimumPerPayment();
+        $globalMinimum = $this->settings->minimumPerPayment($this->settings->yearForMember($member));
 
         if (! $month->minimumMet($globalMinimum)) {
             throw new SavingsTargetNotMetException($globalMinimum, $month->savedAmount());

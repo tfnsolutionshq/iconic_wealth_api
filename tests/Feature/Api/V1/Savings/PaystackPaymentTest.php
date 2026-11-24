@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature\Api\V1\Savings;
 
 use App\Models\SavingsContribution;
+use App\Models\SavingsCycle;
 use App\Models\User;
 use App\Services\PaystackService;
 use App\Support\Roles;
@@ -38,6 +39,16 @@ class PaystackPaymentTest extends TestCase
 
         $this->seed(RolePermissionSeeder::class);
         $this->seed(SavingsSettingSeeder::class);
+
+        SavingsCycle::query()->firstOrCreate(
+            ['year' => 2026],
+            [
+                'minimum_per_payment'         => '10000.00',
+                'platform_charge_per_payment' => '100.00',
+                'mid_year_cutoff_month'       => 'September',
+                'payout_date'                 => '2026-12-14',
+            ]
+        );
 
         config(['services.paystack.secret_key' => self::SECRET]);
 
@@ -97,7 +108,11 @@ class PaystackPaymentTest extends TestCase
 
     private function member(): User
     {
-        $member = User::factory()->member()->create();
+        $cycle = SavingsCycle::forYear(2026);
+
+        $member = User::factory()->member()->create([
+            'savings_cycle_id' => $cycle?->id,
+        ]);
         $member->assignRole(Roles::MEMBER);
 
         return $member;

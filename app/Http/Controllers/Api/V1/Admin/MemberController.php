@@ -5,18 +5,21 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Api\V1\Admin;
 
 use App\Actions\Admin\ApproveMemberAction;
+use App\Actions\Admin\ReinstateUserAction;
 use App\Actions\Admin\RejectMemberAction;
-use App\Actions\Admin\SuspendMemberAction;
+use App\Actions\Admin\SuspendUserAction;
 use App\DataTransferObjects\Auth\RejectMemberData;
-use App\DataTransferObjects\Auth\SuspendMemberData;
+use App\DataTransferObjects\Auth\SuspendUserData;
 use App\Enums\UserType;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\ApproveMemberRequest;
 use App\Http\Requests\Admin\ListMembersRequest;
+use App\Http\Requests\Admin\ReinstateUserRequest;
 use App\Http\Requests\Admin\RejectMemberRequest;
 use App\Http\Requests\Admin\ShowMemberRequest;
-use App\Http\Requests\Admin\SuspendMemberRequest;
+use App\Http\Requests\Admin\SuspendUserRequest;
 use App\Http\Resources\MemberResource;
+use App\Http\Resources\StaffResource;
 use App\Models\User;
 use App\Services\AuditLogger;
 use App\Traits\ApiResponse;
@@ -136,22 +139,47 @@ class MemberController extends Controller
         );
     }
 
+    /**
+     * Suspend a member or a staff account (the `{member}` binding accepts any user).
+     */
     public function suspend(
-        SuspendMemberRequest $request,
+        SuspendUserRequest $request,
         User $member,
-        SuspendMemberAction $action
+        SuspendUserAction $action
     ): JsonResponse {
-        $this->ensureMember($member);
-
         /** @var User $actor */
         $actor = $request->user();
 
-        $member = $action->execute($actor, $member, SuspendMemberData::fromArray($request->validated()));
+        $user = $action->execute($actor, $member, SuspendUserData::fromArray($request->validated()));
 
         return $this->successResponse(
-            data: new MemberResource($member),
-            message: 'Member suspended successfully.'
+            data: $this->userResource($user),
+            message: $user->isStaff() ? 'Staff account suspended successfully.' : 'Member suspended successfully.'
         );
+    }
+
+    /**
+     * Reinstate a suspended member or staff account.
+     */
+    public function reinstate(
+        ReinstateUserRequest $request,
+        User $member,
+        ReinstateUserAction $action
+    ): JsonResponse {
+        /** @var User $actor */
+        $actor = $request->user();
+
+        $user = $action->execute($actor, $member);
+
+        return $this->successResponse(
+            data: $this->userResource($user),
+            message: $user->isStaff() ? 'Staff account reinstated successfully.' : 'Member reinstated successfully.'
+        );
+    }
+
+    private function userResource(User $user): MemberResource|StaffResource
+    {
+        return $user->isStaff() ? new StaffResource($user) : new MemberResource($user);
     }
 
     private function ensureMember(User $member): void
