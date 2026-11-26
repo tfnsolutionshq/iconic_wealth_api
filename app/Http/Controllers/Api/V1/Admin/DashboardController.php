@@ -169,7 +169,7 @@ class DashboardController extends Controller
             $payoutExists = $interestConfig->payouts()->exists();
             $interestSummary['payout_batch'] = $payoutExists
                 ? $interestConfig->payouts()->selectRaw('status, COUNT(*) as count')->groupBy('status')->get()
-                    ->mapWithKeys(fn ($r) => [$r->status => (int) $r->count])
+                    ->mapWithKeys(fn ($r) => [($r->status instanceof \BackedEnum ? $r->status->value : (string) $r->status) => (int) $r->count])
                 : null;
         }
 

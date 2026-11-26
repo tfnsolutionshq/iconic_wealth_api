@@ -21,7 +21,7 @@ final class ReinstateUserAction
     ) {
     }
 
-    public function execute(User $actor, User $target): User
+    public function execute(User $actor, User $target, ?string $reason = null): User
     {
         if ($target->hasRole(Roles::SUPER_ADMIN) && ! $actor->hasRole(Roles::SUPER_ADMIN)) {
             throw new UserStatusChangeException('Only a super administrator can reinstate a super administrator.');
@@ -31,7 +31,7 @@ final class ReinstateUserAction
             throw UserStatusChangeException::invalidState('Only suspended accounts can be reinstated.');
         }
 
-        return DB::transaction(function () use ($actor, $target): User {
+        return DB::transaction(function () use ($actor, $target, $reason): User {
             $previousReason = $target->suspension_reason;
 
             $target->forceFill([
@@ -45,7 +45,10 @@ final class ReinstateUserAction
                 actor: $actor,
                 action: $target->isStaff() ? 'staff.reinstated' : 'member.reinstated',
                 auditable: $target,
-                payload: ['previous_suspension_reason' => $previousReason],
+                payload: [
+                    'previous_suspension_reason' => $previousReason,
+                    'reason' => $reason,
+                ],
             );
 
             return $target->fresh();

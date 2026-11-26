@@ -9,6 +9,7 @@ use App\Http\Controllers\Api\V1\Admin\DashboardController;
 use App\Http\Controllers\Api\V1\Admin\ReferralDashboardController;
 use App\Http\Controllers\Api\V1\Admin\ReportController;
 use App\Http\Controllers\Api\V1\Admin\TestimonialController;
+use App\Http\Controllers\Api\V1\Public\TestimonialController as PublicTestimonialController;
 use App\Http\Controllers\Api\V1\Admin\RoleController;
 use App\Http\Controllers\Api\V1\Admin\RolePermissionController;
 use App\Http\Controllers\Api\V1\Admin\SavingsCycleController;
@@ -114,6 +115,8 @@ Route::prefix('v1')->group(function (): void {
         });
     });
 
+    Route::get('testimonials', [PublicTestimonialController::class, 'index'])->name('testimonials.index');
+
     Route::post('webhooks/paystack', PaystackWebhookController::class)
         ->middleware('paystack.signature')
         ->name('webhooks.paystack');
@@ -157,6 +160,7 @@ Route::prefix('v1')->group(function (): void {
             });
 
             Route::get('members', [MemberController::class, 'index'])->name('admin.members.index');
+            Route::post('members', [MemberController::class, 'store'])->name('admin.members.store');
             Route::get('members/{member}', [MemberController::class, 'show'])->name('admin.members.show');
             Route::post('members/{member}/approve', [MemberController::class, 'approve'])->name('admin.members.approve');
             Route::post('members/{member}/reject', [MemberController::class, 'reject'])->name('admin.members.reject');

@@ -10,6 +10,8 @@ final class Permissions
 
     public const MEMBERS_VIEW = 'members:view';
 
+    public const MEMBERS_CREATE = 'members:create';
+
     public const MEMBERS_APPROVE = 'members:approve';
 
     public const MEMBERS_REJECT = 'members:reject';
@@ -116,6 +118,7 @@ final class Permissions
         return [
             self::MEMBERS_VIEW_ANY,
             self::MEMBERS_VIEW,
+            self::MEMBERS_CREATE,
             self::MEMBERS_APPROVE,
             self::MEMBERS_REJECT,
             self::MEMBERS_SUSPEND,
@@ -181,6 +184,7 @@ final class Permissions
         return [
             self::MEMBERS_VIEW_ANY,
             self::MEMBERS_VIEW,
+            self::MEMBERS_CREATE,
             self::MEMBERS_APPROVE,
             self::MEMBERS_REJECT,
             self::MEMBERS_SUSPEND,

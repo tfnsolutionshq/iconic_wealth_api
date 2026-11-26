@@ -170,15 +170,32 @@ class UserSuspensionTest extends TestCase
             ->assertJsonPath('success', false);
     }
 
-    public function test_suspend_requires_reason(): void
+    public function test_suspend_reason_is_optional(): void
     {
         $admin = $this->staffWithRoles([Roles::ADMIN]);
         $member = User::factory()->member()->create();
 
         $this->as($admin)
             ->postJson($this->suspendUrl($member), [])
-            ->assertStatus(422)
-            ->assertJsonValidationErrors(['reason']);
+            ->assertOk()
+            ->assertJsonPath('data.status', UserStatus::SUSPENDED->value)
+            ->assertJsonPath('data.suspension_reason', null);
+    }
+
+    public function test_reinstate_accepts_optional_reason(): void
+    {
+        $admin = $this->staffWithRoles([Roles::ADMIN]);
+        $member = $this->suspended(User::factory()->member()->create());
+
+        $this->as($admin)
+            ->postJson($this->reinstateUrl($member), ['reason' => 'Cleared after review'])
+            ->assertOk()
+            ->assertJsonPath('data.status', UserStatus::ACTIVE->value);
+
+        $this->assertDatabaseHas('audit_logs', [
+            'action' => 'member.reinstated',
+            'auditable_id' => $member->id,
+        ]);
     }
 
     public function test_suspend_requires_authentication(): void
@@ -297,5 +314,24 @@ class UserSuspensionTest extends TestCase
         $support = $this->suspended($this->staffWithRoles([Roles::SUPPORT]));
 
         $this->as($finance)->postJson($this->reinstateUrl($support))->assertForbidden();
+    }
+
+    public function test_staff_can_be_created_without_a_phone_number(): void
+    {
+        \Illuminate\Support\Facades\Mail::fake();
+
+        $admin = $this->staffWithRoles([Roles::SUPER_ADMIN]);
+
+        $response = $this->as($admin)
+            ->postJson('/api/v1/admin/staff', [
+                'full_name' => 'Ahmadu Bello',
+                'email' => 'ahmadu.bello@example.com',
+                'role' => Roles::SUPPORT,
+            ])
+            ->assertSuccessful()
+            ->assertJsonPath('success', true);
+
+        $this->assertTrue(Str::isUuid((string) $response->json('data.id')));
+        $this->assertDatabaseHas('users', ['email' => 'ahmadu.bello@example.com', 'phone' => null]);
     }
 }

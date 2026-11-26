@@ -5,14 +5,17 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Api\V1\Admin;
 
 use App\Actions\Admin\ApproveMemberAction;
+use App\Actions\Admin\CreateMemberAction;
 use App\Actions\Admin\ReinstateUserAction;
 use App\Actions\Admin\RejectMemberAction;
 use App\Actions\Admin\SuspendUserAction;
+use App\DataTransferObjects\Admin\CreateMemberData;
 use App\DataTransferObjects\Auth\RejectMemberData;
 use App\DataTransferObjects\Auth\SuspendUserData;
 use App\Enums\UserType;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\ApproveMemberRequest;
+use App\Http\Requests\Admin\CreateMemberRequest;
 use App\Http\Requests\Admin\ListMembersRequest;
 use App\Http\Requests\Admin\ReinstateUserRequest;
 use App\Http\Requests\Admin\RejectMemberRequest;
@@ -30,6 +33,20 @@ use Symfony\Component\HttpFoundation\Response;
 class MemberController extends Controller
 {
     use ApiResponse;
+
+    public function store(CreateMemberRequest $request, CreateMemberAction $action): JsonResponse
+    {
+        /** @var User $actor */
+        $actor = $request->user();
+
+        $member = $action->execute($actor, CreateMemberData::fromArray($request->validated()));
+
+        return $this->successResponse(
+            data: new MemberResource($member),
+            message: 'Member created successfully.',
+            code: Response::HTTP_CREATED
+        );
+    }
 
     public function index(ListMembersRequest $request): JsonResponse
     {
@@ -169,7 +186,9 @@ class MemberController extends Controller
         /** @var User $actor */
         $actor = $request->user();
 
-        $user = $action->execute($actor, $member);
+        $reason = trim((string) $request->validated('reason', ''));
+
+        $user = $action->execute($actor, $member, $reason === '' ? null : $reason);
 
         return $this->successResponse(
             data: $this->userResource($user),

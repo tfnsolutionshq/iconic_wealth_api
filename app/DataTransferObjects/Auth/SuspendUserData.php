@@ -7,7 +7,7 @@ namespace App\DataTransferObjects\Auth;
 readonly class SuspendUserData
 {
     public function __construct(
-        public string $reason,
+        public ?string $reason = null,
     ) {
     }
 
@@ -16,6 +16,8 @@ readonly class SuspendUserData
      */
     public static function fromArray(array $data): self
     {
-        return new self(reason: trim((string) $data['reason']));
+        $reason = isset($data['reason']) ? trim((string) $data['reason']) : '';
+
+        return new self(reason: $reason === '' ? null : $reason);
     }
 }
