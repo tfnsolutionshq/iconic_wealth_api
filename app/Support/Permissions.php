@@ -20,6 +20,10 @@ final class Permissions
 
     public const MEMBERS_REINSTATE = 'members:reinstate';
 
+    public const MEMBERS_UPDATE = 'members:update';
+
+    public const MEMBERS_RESET_CREDENTIALS = 'members:reset-credentials';
+
     public const STAFF_SUSPEND = 'staff:suspend';
 
     public const STAFF_REINSTATE = 'staff:reinstate';
@@ -123,6 +127,8 @@ final class Permissions
             self::MEMBERS_REJECT,
             self::MEMBERS_SUSPEND,
             self::MEMBERS_REINSTATE,
+            self::MEMBERS_UPDATE,
+            self::MEMBERS_RESET_CREDENTIALS,
             self::STAFF_SUSPEND,
             self::STAFF_REINSTATE,
             self::STAFF_VIEW_ANY,
@@ -189,6 +195,8 @@ final class Permissions
             self::MEMBERS_REJECT,
             self::MEMBERS_SUSPEND,
             self::MEMBERS_REINSTATE,
+            self::MEMBERS_UPDATE,
+            self::MEMBERS_RESET_CREDENTIALS,
         ];
     }
 

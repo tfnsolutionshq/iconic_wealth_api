@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Http\Controllers\Api\V1\Admin\AuditLogController;
+use App\Http\Controllers\Api\V1\Admin\BankController;
 use App\Http\Controllers\Api\V1\Admin\InterestConfigController;
 use App\Http\Controllers\Api\V1\Admin\InterestPayoutController;
 use App\Http\Controllers\Api\V1\Admin\DashboardController;
@@ -162,6 +163,11 @@ Route::prefix('v1')->group(function (): void {
             Route::get('members', [MemberController::class, 'index'])->name('admin.members.index');
             Route::post('members', [MemberController::class, 'store'])->name('admin.members.store');
             Route::get('members/{member}', [MemberController::class, 'show'])->name('admin.members.show');
+            Route::patch('members/{member}', [MemberController::class, 'update'])->name('admin.members.update');
+            Route::post('members/{member}/credentials', [MemberController::class, 'sendCredentials'])
+                ->middleware('throttle:6,1')
+                ->name('admin.members.credentials');
+            Route::get('banks', [BankController::class, 'index'])->name('admin.banks.index');
             Route::get('members/{member}/transactions', [MemberController::class, 'transactions'])->name('admin.members.transactions');
             Route::post('members/{member}/approve', [MemberController::class, 'approve'])->name('admin.members.approve');
             Route::post('members/{member}/reject', [MemberController::class, 'reject'])->name('admin.members.reject');

@@ -6,6 +6,7 @@ namespace App\Actions\Auth;
 
 use App\Mail\PasswordResetLinkMail;
 use App\Models\User;
+use App\Services\PasswordResetUrl;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Password;
@@ -13,6 +14,11 @@ use Throwable;
 
 final class SendPasswordResetLinkAction
 {
+    public function __construct(
+        private readonly PasswordResetUrl $resetUrl,
+    ) {
+    }
+
     /**
      * Emails a single-use password reset link. Unknown email addresses are
      * silently ignored so the endpoint never reveals whether an account exists.
@@ -30,7 +36,7 @@ final class SendPasswordResetLinkAction
         try {
             Mail::to($user->email)->send(new PasswordResetLinkMail(
                 firstName: $user->first_name,
-                resetUrl: $this->resetUrl($token, $user->email),
+                resetUrl: $this->resetUrl->for($token, $user->email),
                 expiresInMinutes: (int) config('auth.passwords.users.expire', 60),
             ));
         } catch (Throwable $exception) {
@@ -39,16 +45,5 @@ final class SendPasswordResetLinkAction
                 'exception' => $exception->getMessage(),
             ]);
         }
-    }
-
-    private function resetUrl(string $token, string $email): string
-    {
-        $base = rtrim((string) config('iconic.frontend.url'), '/');
-        $path = '/'.ltrim((string) config('iconic.frontend.password_reset_path'), '/');
-
-        return $base.$path.'?'.http_build_query([
-            'token' => $token,
-            'email' => $email,
-        ]);
     }
 }

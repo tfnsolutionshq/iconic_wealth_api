@@ -117,6 +117,8 @@ class AuditLog extends Model
             'member.approved' => 'Approved member record',
             'member.rejected' => 'Rejected member record',
             'member.suspended' => 'Suspended member record',
+            'member.invite_resent' => 'Resent login invite',
+            'member.password_reset_sent' => 'Sent password reset',
             'member.reinstated' => 'Reinstated member record',
             'staff.suspended' => 'Suspended staff account',
             'staff.reinstated' => 'Reinstated staff account',

@@ -30,6 +30,7 @@ class MemberDetailResource extends MemberResource
         return array_merge(parent::toArray($request), [
             'joined_at' => ($this->approved_at ?? $this->created_at)?->toIso8601String(),
             'age' => $this->dob?->age,
+            'last_login_at' => $this->last_login_at?->toIso8601String(),
         ], $this->sections);
     }
 }

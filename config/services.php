@@ -43,4 +43,16 @@ return [
         'callback_url' => env('PAYSTACK_CALLBACK_URL'),
     ],
 
+    'sms' => [
+        'driver' => env('SMS_DRIVER'),
+    ],
+
+    'termii' => [
+        'api_key' => env('TERMII_API_KEY'),
+        'base_url' => env('TERMII_BASE_URL', 'https://v3.api.termii.com'),
+        'from' => env('TERMII_SMS_FROM', 'N-Alert'),
+        'channel' => env('TERMII_SMS_CHANNEL', 'dnd'),
+        'fallback_channel' => env('TERMII_SMS_FALLBACK_CHANNEL', 'generic'),
+    ],
+
 ];

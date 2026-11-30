@@ -9,7 +9,9 @@ use App\Actions\Admin\BuildMemberDetailAction;
 use App\Actions\Admin\CreateMemberAction;
 use App\Actions\Admin\ReinstateUserAction;
 use App\Actions\Admin\RejectMemberAction;
+use App\Actions\Admin\SendMemberCredentialsAction;
 use App\Actions\Admin\SuspendUserAction;
+use App\Actions\Admin\UpdateMemberAction;
 use App\DataTransferObjects\Admin\CreateMemberData;
 use App\DataTransferObjects\Auth\RejectMemberData;
 use App\DataTransferObjects\Auth\SuspendUserData;
@@ -23,12 +25,15 @@ use App\Http\Requests\Admin\ListMembersRequest;
 use App\Http\Requests\Admin\ListMemberTransactionsRequest;
 use App\Http\Requests\Admin\ReinstateUserRequest;
 use App\Http\Requests\Admin\RejectMemberRequest;
+use App\Http\Requests\Admin\SendMemberCredentialsRequest;
 use App\Http\Requests\Admin\ShowMemberRequest;
 use App\Http\Requests\Admin\SuspendUserRequest;
+use App\Http\Requests\Admin\UpdateMemberRequest;
 use App\Http\Resources\Admin\MemberDetailResource;
 use App\Http\Resources\Admin\MemberTransactionResource;
 use App\Http\Resources\MemberResource;
 use App\Http\Resources\StaffResource;
+use App\Models\PayoutBankAccount;
 use App\Models\User;
 use App\Services\AuditLogger;
 use App\Support\Permissions;
@@ -118,12 +123,7 @@ class MemberController extends Controller
 
         return $this->successResponse(
             data: new MemberDetailResource($member, [
-                'payout_account' => $account === null ? null : [
-                    'bank_name' => $account->bank_name,
-                    'account_number_masked' => $account->maskedAccountNumber(),
-                    'account_number_last_four' => substr($account->account_number, -4),
-                    'account_name' => $account->account_name,
-                ],
+                'payout_account' => $this->payoutAccount($account),
                 'savings_year' => $actor->can(Permissions::SAVINGS_VIEW_ANY)
                     ? $detail->savingsYear($member, $year)
                     : null,
@@ -139,6 +139,51 @@ class MemberController extends Controller
             ]),
             message: 'Member retrieved successfully.'
         );
+    }
+
+    public function update(
+        UpdateMemberRequest $request,
+        User $member,
+        UpdateMemberAction $action
+    ): JsonResponse {
+        $this->ensureMember($member);
+
+        /** @var User $actor */
+        $actor = $request->user();
+
+        $member = $action->execute($actor, $member, $request->validated());
+        $member->load('referredBy');
+
+        return $this->successResponse(
+            data: new MemberDetailResource($member, [
+                'payout_account' => $this->payoutAccount($member->payoutBankAccount),
+            ]),
+            message: 'Member details updated successfully.'
+        );
+    }
+
+    public function sendCredentials(
+        SendMemberCredentialsRequest $request,
+        User $member,
+        SendMemberCredentialsAction $action
+    ): JsonResponse {
+        $this->ensureMember($member);
+
+        /** @var User $actor */
+        $actor = $request->user();
+        $requested = (string) $request->validated('action');
+
+        $result = $action->execute($actor, $member, $requested, (string) $request->validated('channel'));
+
+        $message = $requested === 'resend_invite'
+            ? 'Login invite sent.'
+            : 'Password reset link sent. The old password no longer works.';
+
+        if ($result['failed'] !== []) {
+            $message .= ' Delivery by '.implode(' and ', $result['failed']).' failed.';
+        }
+
+        return $this->successResponse(data: $result, message: $message);
     }
 
     public function transactions(
@@ -190,6 +235,20 @@ class MemberController extends Controller
                 'total' => $transactions->total(),
             ]
         );
+    }
+
+    /**
+     * @return array<string, string>|null
+     */
+    private function payoutAccount(?PayoutBankAccount $account): ?array
+    {
+        return $account === null ? null : [
+            'bank_name' => $account->bank_name,
+            'bank_code' => $account->bank_code,
+            'account_number_masked' => $account->maskedAccountNumber(),
+            'account_number_last_four' => substr($account->account_number, -4),
+            'account_name' => $account->account_name,
+        ];
     }
 
     private function logView(AuditLogger $auditLogger, User $actor, User $member): void
