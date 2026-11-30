@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Api\V1\Admin;
 
+use App\Actions\Admin\Interest\BuildInterestYearSummaryAction;
 use App\Actions\Admin\Interest\CalculateInterestAction;
 use App\Actions\Admin\Interest\TransitionInterestConfigAction;
 use App\Actions\Admin\Interest\UpsertInterestConfigAction;
@@ -17,11 +18,13 @@ use App\Http\Requests\Admin\Interest\ListInterestConfigsRequest;
 use App\Http\Requests\Admin\Interest\ListInterestEntriesRequest;
 use App\Http\Requests\Admin\Interest\NotifyInterestMembersRequest;
 use App\Http\Requests\Admin\Interest\RejectInterestConfigRequest;
+use App\Http\Requests\Admin\Interest\ShowInterestYearRequest;
 use App\Http\Requests\Admin\Interest\StoreInterestConfigRequest;
 use App\Http\Requests\Admin\Interest\SubmitInterestConfigRequest;
 use App\Http\Requests\Admin\Interest\UpdateInterestConfigRequest;
 use App\Http\Resources\Admin\InterestConfigResource;
 use App\Http\Resources\Admin\InterestEntryResource;
+use App\Http\Resources\Admin\InterestYearMemberResource;
 use App\Models\InterestConfig;
 use App\Models\InterestEntry;
 use App\Models\User;
@@ -87,6 +90,53 @@ class InterestConfigController extends Controller
         return $this->successResponse(
             data: (new InterestConfigResource($interestConfig))->resolve(),
             message: 'Interest configuration retrieved successfully.'
+        );
+    }
+
+    public function year(
+        ShowInterestYearRequest $request,
+        int $year,
+        BuildInterestYearSummaryAction $summary
+    ): JsonResponse {
+        $config = InterestConfig::query()->where('year', $year)->firstOrFail();
+        $validated = $request->validated();
+
+        $members = $config->entries()
+            ->with(['member:id,member_id,first_name,last_name', 'payout'])
+            ->when(isset($validated['eligibility']), fn (Builder $q) => $q->where('status', $validated['eligibility']))
+            ->when(isset($validated['status']), fn (Builder $q) => $q->whereHas(
+                'payout',
+                fn (Builder $payout) => $payout->where('status', $validated['status'])
+            ))
+            ->when(isset($validated['search']), function (Builder $q) use ($validated): void {
+                // Every word must match, so a full name such as "Chidi Eze" finds the member
+                foreach (preg_split('/\s+/', trim($validated['search'])) as $term) {
+                    $like = '%'.$term.'%';
+
+                    $q->whereHas('member', fn (Builder $member) => $member->where(
+                        fn (Builder $member) => $member
+                            ->where('first_name', 'like', $like)
+                            ->orWhere('last_name', 'like', $like)
+                            ->orWhere('member_id', 'like', $like)
+                            ->orWhere('email', 'like', $like)
+                    ));
+                }
+            })
+            ->orderByDesc('total_contributions')
+            ->orderBy('id')
+            ->paginate((int) ($validated['per_page'] ?? 15));
+
+        return $this->successResponse(
+            data: $summary->execute($config) + [
+                'members' => InterestYearMemberResource::collection($members->items())->resolve(),
+            ],
+            message: 'Interest details retrieved successfully.',
+            meta: [
+                'current_page' => $members->currentPage(),
+                'per_page'     => $members->perPage(),
+                'last_page'    => $members->lastPage(),
+                'total'        => $members->total(),
+            ],
         );
     }
 

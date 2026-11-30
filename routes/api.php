@@ -222,6 +222,9 @@ Route::prefix('v1')->group(function (): void {
             Route::prefix('interest')->group(function (): void {
                 Route::get('/', [InterestConfigController::class, 'index'])->name('admin.interest.index');
                 Route::post('/', [InterestConfigController::class, 'store'])->name('admin.interest.store');
+                Route::get('year/{year}', [InterestConfigController::class, 'year'])
+                    ->where('year', '[0-9]{4}')
+                    ->name('admin.interest.year');
                 Route::get('{interestConfig}', [InterestConfigController::class, 'show'])->name('admin.interest.show');
                 Route::patch('{interestConfig}', [InterestConfigController::class, 'update'])->name('admin.interest.update');
                 Route::delete('{interestConfig}', [InterestConfigController::class, 'destroy'])->name('admin.interest.destroy');

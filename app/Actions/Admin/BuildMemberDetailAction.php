@@ -33,7 +33,6 @@ final class BuildMemberDetailAction
     {
         $totalSaved = '0.00';
         $monthsSaved = 0;
-        $defaultedReason = null;
         $currentMonth = null;
         $months = [];
 
@@ -42,13 +41,6 @@ final class BuildMemberDetailAction
             $isSaved = $row['status'] === SavingsMonthStatus::LOCKED->value;
             $totalSaved = bcadd($totalSaved, $saved, 2);
             $monthsSaved += $isSaved ? 1 : 0;
-
-            // Only stored months count against interest, as on the platform report
-            if ($row['id'] !== null
-                && $row['status'] === SavingsMonthStatus::DEFAULTED->value
-                && bccomp($saved, '0', 2) === 0) {
-                $defaultedReason = $row['month_name'].' closed with nothing saved';
-            }
 
             $isAccepting = in_array($row['status'], [
                 SavingsMonthStatus::OPEN->value,
@@ -86,25 +78,9 @@ final class BuildMemberDetailAction
             'is_payout_month' => true,
         ];
 
-        $config = InterestConfig::query()
-            ->where('year', $year)
-            ->with(['selectedMembers:id', 'ranges'])
-            ->first();
-
-        $interest = $this->eligibility->resolve(
-            $config,
-            $config?->entries()->where('member_id', $member->id)->first(),
-            $member->id,
-            $year,
-            $totalSaved,
-            $defaultedReason,
-        );
-
         return [
             'year' => $year,
-            'interest' => $interest + [
-                'is_provisional' => $config !== null && $config->calculation_run_at === null,
-            ],
+            'interest' => $this->interest($member, $year, $totalSaved),
             'months' => $months,
             'total_saved' => $totalSaved,
             'monthly_target' => $this->monthlyTarget($member, $year, $currentMonth['month'] ?? null),
@@ -112,6 +88,33 @@ final class BuildMemberDetailAction
             'total_months' => SavingsCycle::LAST_MONTH,
             'current_month' => $currentMonth,
         ];
+    }
+
+    /**
+     * No verdict is given until the year's interest calculation has been run.
+     *
+     * @return array{status: string, label: string, reason: ?string}
+     */
+    private function interest(User $member, int $year, string $totalSaved): array
+    {
+        $config = InterestConfig::query()->where('year', $year)->first();
+
+        if ($config !== null && $config->calculation_run_at === null) {
+            return [
+                'status' => 'pending_calculation',
+                'label' => 'Pending calculation',
+                'reason' => null,
+            ];
+        }
+
+        return $this->eligibility->resolve(
+            $config,
+            $config?->entries()->where('member_id', $member->id)->first(),
+            $member->id,
+            $year,
+            $totalSaved,
+            null,
+        );
     }
 
     /**

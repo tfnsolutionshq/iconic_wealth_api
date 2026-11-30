@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Api\V1\Admin;
 
+use App\Enums\InterestConfigStatus;
 use App\Enums\SavingsContributionStatus;
 use App\Enums\SavingsMonthStatus;
+use App\Models\InterestConfig;
 use App\Models\PayoutBankAccount;
 use App\Models\SavingsContribution;
 use App\Models\SavingsMonth;
@@ -103,6 +105,37 @@ class MemberDetailTest extends TestCase
         $this->assertStringStartsWith('2025-01-14', $response->json('data.joined_at'));
         $this->assertTrue(Str::isUuid($response->json('data.recent_transactions.0.id')));
         $this->assertStringNotContainsString('0123456789', $response->getContent());
+    }
+
+    public function test_interest_is_pending_until_the_calculation_is_run(): void
+    {
+        $member = $this->memberWithSavings();
+
+        $config = InterestConfig::query()->create([
+            'year' => 2026,
+            'savings_start' => '2026-01-01',
+            'savings_end' => '2026-11-30',
+            'contribution_close' => '2026-12-05',
+            'rate' => '10.00',
+            'status' => InterestConfigStatus::DRAFT,
+            'created_by_id' => User::factory()->staff()->create()->id,
+        ]);
+
+        $url = "/api/v1/admin/members/{$member->id}";
+
+        $this->actingAsRole(Roles::ADMIN)
+            ->getJson($url)
+            ->assertOk()
+            ->assertJsonPath('data.savings_year.interest.status', 'pending_calculation')
+            ->assertJsonPath('data.savings_year.interest.label', 'Pending calculation')
+            ->assertJsonPath('data.savings_year.interest.reason', null);
+
+        $this->postJson("/api/v1/admin/interest/{$config->id}/calculate")->assertOk();
+
+        // The fixture confirms every month on 28 September, so earlier months are late
+        $this->getJson($url)
+            ->assertJsonPath('data.savings_year.interest.status', 'forfeited')
+            ->assertJsonPath('data.savings_year.interest.reason', 'Paid January to August after the 5th');
     }
 
     public function test_support_does_not_see_transactions(): void
