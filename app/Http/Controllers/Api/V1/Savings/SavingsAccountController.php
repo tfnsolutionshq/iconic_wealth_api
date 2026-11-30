@@ -24,6 +24,7 @@ use App\Http\Resources\SavingsMonthResource;
 use App\Models\SavingsContribution;
 use App\Models\SavingsMonth;
 use App\Models\User;
+use App\Services\SavingsCalendarBuilder;
 use App\Services\SavingsPeriodResolver;
 use App\Services\SavingsSettings;
 use App\Support\SavingsCycle;
@@ -73,92 +74,13 @@ class SavingsAccountController extends Controller
         );
     }
 
-    public function months(ListSavingsMonthsRequest $request, SavingsPeriodResolver $periods): JsonResponse
+    public function months(ListSavingsMonthsRequest $request, SavingsCalendarBuilder $builder): JsonResponse
     {
         /** @var User $member */
         $member = $request->user();
         $year = (int) ($request->validated('year') ?? now()->format('Y'));
 
-        // The member's first savings month determines when they started
-        $firstMonth = $member->savingsMonths()
-            ->orderBy('year')
-            ->orderBy('month')
-            ->value('month');
-
-        // Load all real rows for the requested year
-        $rows = $member->savingsMonths()
-            ->withCount('contributions')
-            ->withSum(
-                ['contributions as confirmed_total' => fn (Builder $query): Builder => $query->where(
-                    'status',
-                    SavingsContributionStatus::CONFIRMED->value
-                )],
-                'net_amount'
-            )
-            ->where('year', $year)
-            ->get()
-            ->each->setRelation('member', $member)
-            ->keyBy('month');
-
-        $calendar = [];
-
-        for ($m = SavingsCycle::FIRST_MONTH; $m <= SavingsCycle::LAST_MONTH; $m++) {
-            if ($rows->has($m)) {
-                $calendar[] = (new SavingsMonthResource($rows->get($m)))->resolve();
-                continue;
-            }
-
-            // Before the member's first month — not started
-            if ($firstMonth !== null && $m < $firstMonth) {
-                $calendar[] = [
-                    'id' => null,
-                    'year' => $year,
-                    'month' => $m,
-                    'period' => SavingsCycle::periodKey($year, $m),
-                    'month_name' => SavingsCycle::monthName($m),
-                    'is_catch_up' => false,
-                    'status' => SavingsMonthStatus::NOT_STARTED->value,
-                    'status_label' => SavingsMonthStatus::NOT_STARTED->label(),
-                    'target_amount' => null,
-                    'saved_amount' => '0.00',
-                    'remaining_amount' => '0.00',
-                    'progress_percentage' => null,
-                    'target_met' => false,
-                    'contributions_count' => 0,
-                    'close_note' => null,
-                    'deadline' => SavingsCycle::deadline($year, $m)->toIso8601String(),
-                ];
-                continue;
-            }
-
-            // After member started but no row yet — upcoming or missed
-            $deadline = SavingsCycle::deadline($year, $m);
-            $isPast = $deadline->isPast();
-            $isProtected = $periods->isProtectedFromDefault($member, $year, $m);
-
-            $status = ($isPast && ! $isProtected)
-                ? SavingsMonthStatus::DEFAULTED
-                : SavingsMonthStatus::UPCOMING;
-
-            $calendar[] = [
-                'id' => null,
-                'year' => $year,
-                'month' => $m,
-                'period' => SavingsCycle::periodKey($year, $m),
-                'month_name' => SavingsCycle::monthName($m),
-                'is_catch_up' => $periods->isCatchUpMonth($member, $year, $m),
-                'status' => $status->value,
-                'status_label' => $status->label(),
-                'target_amount' => null,
-                'saved_amount' => '0.00',
-                'remaining_amount' => '0.00',
-                'progress_percentage' => null,
-                'target_met' => false,
-                'contributions_count' => 0,
-                'close_note' => ($isPast && ! $isProtected) ? 'Closed automatically after '.$deadline->format('D j M') : null,
-                'deadline' => $deadline->toIso8601String(),
-            ];
-        }
+        $calendar = $builder->build($member, $year);
 
         if ($request->filled('search')) {
             $search = trim((string) $request->validated('search'));

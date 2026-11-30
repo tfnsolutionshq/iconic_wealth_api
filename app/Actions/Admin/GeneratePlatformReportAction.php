@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Actions\Admin;
 
 use App\Enums\InterestConfigStatus;
-use App\Enums\InterestEntryStatus;
 use App\Enums\SavingsContributionStatus;
 use App\Enums\SavingsMonthStatus;
 use App\Enums\SavingsRule;
@@ -13,12 +12,18 @@ use App\Models\InterestConfig;
 use App\Models\SavingsContribution;
 use App\Models\SavingsMonth;
 use App\Models\User;
+use App\Services\InterestEligibilityResolver;
 use App\Support\SavingsCycle;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
 
 class GeneratePlatformReportAction
 {
+    public function __construct(
+        private readonly InterestEligibilityResolver $eligibility,
+    ) {
+    }
+
     /**
      * @param array<string, mixed> $filters
      * @return array<string, mixed>
@@ -111,10 +116,6 @@ class GeneratePlatformReportAction
             ? $interestConfig->entries()->get()->keyBy('member_id')
             : collect();
 
-        $selectedMemberIds = ($hasConfig && $interestConfig->applies_to === 'selected')
-            ? $interestConfig->selectedMembers->pluck('id')->all()
-            : [];
-
         // Global eligibility counters
         $globalEligibleCount = 0;
         $globalForfeitedCount = 0;
@@ -124,11 +125,8 @@ class GeneratePlatformReportAction
             $year,
             $monthNumber,
             $monthName,
-            $hasConfig,
             $interestConfig,
-            $hasCalculatedInterest,
             $interestEntriesMap,
-            $selectedMemberIds,
             &$globalEligibleCount,
             &$globalForfeitedCount
         ): array {
@@ -161,57 +159,17 @@ class GeneratePlatformReportAction
             };
 
             // Interest eligibility resolution based on admin's config and criteria
-            if (! $hasConfig) {
-                $interestLabel = 'Not Configured';
-                $interestStatus = 'not_configured';
-                $forfeitureReason = 'No interest configuration set for ' . $year;
-            } elseif ($hasCalculatedInterest) {
-                $entry = $interestEntriesMap->get($member->id);
-                if ($entry !== null) {
-                    $isEligible = in_array($entry->status, [InterestEntryStatus::ELIGIBLE, InterestEntryStatus::EXCEPTION], true);
-                    $interestLabel = $isEligible ? 'Eligible' : 'Forfeited';
-                    $interestStatus = $isEligible ? 'eligible' : 'forfeited';
-                    $forfeitureReason = $entry->forfeiture_reason;
-                } else {
-                    $interestLabel = 'Forfeited';
-                    $interestStatus = 'forfeited';
-                    $forfeitureReason = 'Not included in calculation';
-                }
-            } else {
-                // Evaluate against admin's configured criteria
-                $isEligible = true;
-                $forfeitureReason = null;
-
-                // Criteria A: Admin selected specific members (applies_to: selected)
-                if ($interestConfig->applies_to === 'selected' && ! in_array($member->id, $selectedMemberIds, true)) {
-                    $isEligible = false;
-                    $forfeitureReason = 'Not in selected members list';
-                }
-
-                // Criteria B: Member must have confirmed contributions
-                if ($isEligible && bccomp($totalSaved, '0', 2) <= 0) {
-                    $isEligible = false;
-                    $forfeitureReason = 'No confirmed savings in ' . $year;
-                }
-
-                // Criteria C: Range minimum threshold (if rate_type === 'range')
-                if ($isEligible && $interestConfig->rate_type === 'range' && $interestConfig->ranges->isNotEmpty()) {
-                    $lowestFrom = (string) $interestConfig->ranges->min('from_amount');
-                    if (bccomp($totalSaved, $lowestFrom, 2) < 0) {
-                        $isEligible = false;
-                        $forfeitureReason = 'Savings below minimum tier threshold of ₦' . number_format((float) $lowestFrom, 2);
-                    }
-                }
-
-                // Criteria D: Proportional basis rule
-                if ($isEligible && $interestConfig->proportional_basis && $defaultedReason !== null) {
-                    $isEligible = false;
-                    $forfeitureReason = $defaultedReason;
-                }
-
-                $interestLabel = $isEligible ? 'Eligible' : 'Forfeited';
-                $interestStatus = $isEligible ? 'eligible' : 'forfeited';
-            }
+            $verdict = $this->eligibility->resolve(
+                $interestConfig,
+                $interestEntriesMap->get($member->id),
+                $member->id,
+                $year,
+                $totalSaved,
+                $defaultedReason,
+            );
+            $interestLabel = $verdict['label'];
+            $interestStatus = $verdict['status'];
+            $forfeitureReason = $verdict['reason'];
 
             if ($interestStatus === 'eligible') {
                 $globalEligibleCount++;

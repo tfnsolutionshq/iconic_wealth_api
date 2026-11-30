@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Api\V1\Admin;
 
 use App\Actions\Admin\ApproveMemberAction;
+use App\Actions\Admin\BuildMemberDetailAction;
 use App\Actions\Admin\CreateMemberAction;
 use App\Actions\Admin\ReinstateUserAction;
 use App\Actions\Admin\RejectMemberAction;
@@ -12,19 +13,25 @@ use App\Actions\Admin\SuspendUserAction;
 use App\DataTransferObjects\Admin\CreateMemberData;
 use App\DataTransferObjects\Auth\RejectMemberData;
 use App\DataTransferObjects\Auth\SuspendUserData;
+use App\Enums\SavingsContributionStatus;
+use App\Enums\SavingsMonthStatus;
 use App\Enums\UserType;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\ApproveMemberRequest;
 use App\Http\Requests\Admin\CreateMemberRequest;
 use App\Http\Requests\Admin\ListMembersRequest;
+use App\Http\Requests\Admin\ListMemberTransactionsRequest;
 use App\Http\Requests\Admin\ReinstateUserRequest;
 use App\Http\Requests\Admin\RejectMemberRequest;
 use App\Http\Requests\Admin\ShowMemberRequest;
 use App\Http\Requests\Admin\SuspendUserRequest;
+use App\Http\Resources\Admin\MemberDetailResource;
+use App\Http\Resources\Admin\MemberTransactionResource;
 use App\Http\Resources\MemberResource;
 use App\Http\Resources\StaffResource;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Support\Permissions;
 use App\Traits\ApiResponse;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -33,6 +40,8 @@ use Symfony\Component\HttpFoundation\Response;
 class MemberController extends Controller
 {
     use ApiResponse;
+
+    private const RECENT_TRANSACTIONS = 5;
 
     public function store(CreateMemberRequest $request, CreateMemberAction $action): JsonResponse
     {
@@ -94,29 +103,106 @@ class MemberController extends Controller
     public function show(
         ShowMemberRequest $request,
         User $member,
-        AuditLogger $auditLogger
+        AuditLogger $auditLogger,
+        BuildMemberDetailAction $detail
     ): JsonResponse {
         $this->ensureMember($member);
         $member->load('referredBy');
 
-        /** @var User|null $actor */
+        /** @var User $actor */
         $actor = $request->user();
-        if ($actor !== null) {
-            $auditLogger->log(
-                actor: $actor,
-                action: 'member.viewed',
-                auditable: $member,
-                payload: [
-                    'record' => $member->member_id ?? $member->full_name,
-                    'change' => '—',
-                    'type' => 'access',
-                ],
-            );
-        }
+        $this->logView($auditLogger, $actor, $member);
+
+        $year = (int) ($request->validated('year') ?? now()->year);
+        $account = $actor->can(Permissions::PAYOUT_ACCOUNT_VIEW_ANY) ? $member->payoutBankAccount : null;
 
         return $this->successResponse(
-            data: new MemberResource($member),
+            data: new MemberDetailResource($member, [
+                'payout_account' => $account === null ? null : [
+                    'bank_name' => $account->bank_name,
+                    'account_number_masked' => $account->maskedAccountNumber(),
+                    'account_number_last_four' => substr($account->account_number, -4),
+                    'account_name' => $account->account_name,
+                ],
+                'savings_year' => $actor->can(Permissions::SAVINGS_VIEW_ANY)
+                    ? $detail->savingsYear($member, $year)
+                    : null,
+                'recent_transactions' => $actor->can(Permissions::TRANSACTIONS_VIEW_ANY)
+                    ? MemberTransactionResource::collection(
+                        $member->savingsContributions()
+                            ->with('savingsMonth')
+                            ->latest()
+                            ->limit(self::RECENT_TRANSACTIONS)
+                            ->get()
+                    )->resolve()
+                    : null,
+            ]),
             message: 'Member retrieved successfully.'
+        );
+    }
+
+    public function transactions(
+        ListMemberTransactionsRequest $request,
+        User $member,
+        AuditLogger $auditLogger
+    ): JsonResponse {
+        $this->ensureMember($member);
+
+        /** @var User $actor */
+        $actor = $request->user();
+        $this->logView($auditLogger, $actor, $member);
+
+        $validated = $request->validated();
+        $status = $validated['status'] ?? null;
+        $defaulted = fn (Builder $query): Builder => $query->where('status', SavingsMonthStatus::DEFAULTED->value);
+
+        $transactions = $member->savingsContributions()
+            ->with('savingsMonth')
+            ->when($status === 'pending', fn (Builder $query) => $query->where('status', SavingsContributionStatus::PENDING->value))
+            ->when($status === 'failed', fn (Builder $query) => $query->where('status', SavingsContributionStatus::FAILED->value))
+            ->when($status === 'late', fn (Builder $query) => $query
+                ->where('status', SavingsContributionStatus::CONFIRMED->value)
+                ->whereHas('savingsMonth', $defaulted))
+            ->when($status === 'successful', fn (Builder $query) => $query
+                ->where('status', SavingsContributionStatus::CONFIRMED->value)
+                ->whereDoesntHave('savingsMonth', $defaulted))
+            ->when(isset($validated['from']), fn (Builder $query) => $query->whereDate('created_at', '>=', $validated['from']))
+            ->when(isset($validated['to']), fn (Builder $query) => $query->whereDate('created_at', '<=', $validated['to']))
+            ->when(isset($validated['search']), function (Builder $query) use ($validated): void {
+                $like = '%'.trim($validated['search']).'%';
+
+                $query->where(fn (Builder $query) => $query
+                    ->where('reference', 'like', $like)
+                    ->orWhere('gateway_reference', 'like', $like)
+                    ->orWhere('channel', 'like', $like)
+                    ->orWhere('amount', 'like', $like));
+            })
+            ->latest()
+            ->paginate((int) ($validated['per_page'] ?? 15));
+
+        return $this->successResponse(
+            data: MemberTransactionResource::collection($transactions->items())->resolve(),
+            message: 'Member transactions retrieved successfully.',
+            meta: [
+                'current_page' => $transactions->currentPage(),
+                'per_page' => $transactions->perPage(),
+                'last_page' => $transactions->lastPage(),
+                'total' => $transactions->total(),
+            ]
+        );
+    }
+
+    private function logView(AuditLogger $auditLogger, User $actor, User $member): void
+    {
+        $auditLogger->log(
+            actor: $actor,
+            action: 'member.viewed',
+            auditable: $member,
+            payload: [
+                'record' => $member->member_id ?? $member->full_name,
+                'change' => '—',
+                'type' => 'access',
+            ],
         );
     }
 

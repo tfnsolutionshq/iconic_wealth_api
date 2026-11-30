@@ -19,6 +19,8 @@ class ShowMemberRequest extends FormRequest
      */
     public function rules(): array
     {
-        return [];
+        return [
+            'year' => ['nullable', 'integer', 'min:2000', 'max:2100'],
+        ];
     }
 }

@@ -162,6 +162,7 @@ Route::prefix('v1')->group(function (): void {
             Route::get('members', [MemberController::class, 'index'])->name('admin.members.index');
             Route::post('members', [MemberController::class, 'store'])->name('admin.members.store');
             Route::get('members/{member}', [MemberController::class, 'show'])->name('admin.members.show');
+            Route::get('members/{member}/transactions', [MemberController::class, 'transactions'])->name('admin.members.transactions');
             Route::post('members/{member}/approve', [MemberController::class, 'approve'])->name('admin.members.approve');
             Route::post('members/{member}/reject', [MemberController::class, 'reject'])->name('admin.members.reject');
             // suspend / reinstate work for both members and staff accounts
