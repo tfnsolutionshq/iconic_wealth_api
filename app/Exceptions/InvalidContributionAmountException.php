@@ -6,10 +6,10 @@ namespace App\Exceptions;
 
 class InvalidContributionAmountException extends DomainException
 {
-    public function __construct(string $platformCharge, ?string $message = null)
+    public function __construct(string $message)
     {
         parent::__construct(
-            $message ?? "The payment amount must be greater than the platform charge of {$platformCharge}.",
+            $message,
             422,
             'invalid_contribution_amount',
         );

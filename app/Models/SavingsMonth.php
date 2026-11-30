@@ -103,7 +103,7 @@ class SavingsMonth extends Model
             return bcadd((string) $this->target_amount, '0', 2);
         }
 
-        $fallback = $globalMinimum ?? app(SavingsSettings::class)->minimumPerPayment();
+        $fallback = $globalMinimum ?? app(SavingsSettings::class)->minimumPerPayment((int) $this->year);
 
         return bcadd($fallback, '0', 2);
     }

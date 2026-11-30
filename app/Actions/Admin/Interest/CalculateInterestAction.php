@@ -13,6 +13,7 @@ use App\Models\InterestEntry;
 use App\Models\SavingsMonth;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\SavingsPeriodResolver;
 use App\Support\SavingsCycle;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -24,7 +25,10 @@ use Symfony\Component\HttpFoundation\Response;
  */
 final class CalculateInterestAction
 {
-    public function __construct(private readonly AuditLogger $auditLogger) {}
+    public function __construct(
+        private readonly AuditLogger $auditLogger,
+        private readonly SavingsPeriodResolver $periods,
+    ) {}
 
     /**
      * @return Collection<int, InterestEntry>
@@ -221,6 +225,10 @@ final class CalculateInterestAction
             ->with(['contributions' => fn ($q) => $q->where('status', SavingsContributionStatus::CONFIRMED->value)])
             ->get();
 
+        // Anything confirmed up to the moment the member first got in sync was
+        // catch-up, so only payments after that can be late
+        $syncedAt = $this->periods->syncedAt($member);
+
         $total = '0.00';
         $missedMonths = [];
         $lateMonths = [];
@@ -233,7 +241,10 @@ final class CalculateInterestAction
             foreach ($month->contributions as $contribution) {
                 $monthSaved = bcadd($monthSaved, (string) $contribution->net_amount, 2);
 
-                if ($contribution->confirmed_at !== null && $contribution->confirmed_at->gt($deadlineEnd)) {
+                if ($syncedAt !== null
+                    && $contribution->confirmed_at !== null
+                    && $contribution->confirmed_at->gt($deadlineEnd)
+                    && $contribution->confirmed_at->gt($syncedAt)) {
                     $hasLateContribution = true;
                 }
             }

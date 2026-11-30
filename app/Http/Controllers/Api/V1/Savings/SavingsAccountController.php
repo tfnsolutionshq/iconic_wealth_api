@@ -250,6 +250,12 @@ class SavingsAccountController extends Controller
 
         return [
             'contribution' => (new SavingsContributionResource($contribution))->resolve(),
+            // One entry per month the payment was credited to
+            'allocations' => SavingsContributionResource::collection(
+                collect([$contribution])->concat(
+                    $contribution->children()->with('savingsMonth')->orderBy('reference')->get()
+                )
+            )->resolve(),
             'savings_month' => $month === null ? null : (new SavingsMonthResource($month))->resolve(),
             'target_met' => $month?->targetMet() ?? false,
         ];

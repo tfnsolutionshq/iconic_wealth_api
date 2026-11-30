@@ -52,7 +52,7 @@ class PaystackPaymentTest extends TestCase
 
         config(['services.paystack.secret_key' => self::SECRET]);
 
-        Carbon::setTestNow(Carbon::parse('2026-06-10 09:00:00'));
+        Carbon::setTestNow(Carbon::parse('2026-01-10 09:00:00'));
 
         $this->fakePaystack();
     }
@@ -221,7 +221,7 @@ class PaystackPaymentTest extends TestCase
     public function test_verify_confirms_the_payment_and_credits_the_month(): void
     {
         $member = $this->memberWithTarget('15000');
-        $contribution = $this->pendingContribution($member, '15100');
+        $contribution = $this->pendingContribution($member, '15000');
 
         $this->authed($member)
             ->postJson(self::CONTRIBUTIONS.'/'.$contribution->reference.'/verify')
@@ -243,7 +243,7 @@ class PaystackPaymentTest extends TestCase
     public function test_verify_is_idempotent(): void
     {
         $member = $this->memberWithTarget('15000');
-        $contribution = $this->pendingContribution($member, '15100');
+        $contribution = $this->pendingContribution($member, '15000');
 
         $this->authed($member)
             ->postJson(self::CONTRIBUTIONS.'/'.$contribution->reference.'/verify')
@@ -261,7 +261,7 @@ class PaystackPaymentTest extends TestCase
     public function test_verify_rejects_an_amount_mismatch(): void
     {
         $member = $this->memberWithTarget('15000');
-        $contribution = $this->pendingContribution($member, '15100');
+        $contribution = $this->pendingContribution($member, '15000');
 
         $this->fakePaystack([
             'api.paystack.co/transaction/verify/*' => Http::response([
@@ -287,7 +287,7 @@ class PaystackPaymentTest extends TestCase
     public function test_verify_marks_a_failed_transaction_as_failed(): void
     {
         $member = $this->memberWithTarget('15000');
-        $contribution = $this->pendingContribution($member, '15100');
+        $contribution = $this->pendingContribution($member, '15000');
 
         $this->fakePaystack([
             'api.paystack.co/transaction/verify/*' => Http::response([
@@ -322,7 +322,7 @@ class PaystackPaymentTest extends TestCase
     public function test_a_member_cannot_verify_another_members_contribution(): void
     {
         $owner = $this->memberWithTarget('15000');
-        $contribution = $this->pendingContribution($owner, '15100');
+        $contribution = $this->pendingContribution($owner, '15000');
 
         $other = $this->member();
         Auth::forgetGuards();
@@ -346,7 +346,7 @@ class PaystackPaymentTest extends TestCase
     public function test_webhook_confirms_a_pending_contribution(): void
     {
         $member = $this->memberWithTarget('15000');
-        $contribution = $this->pendingContribution($member, '15100');
+        $contribution = $this->pendingContribution($member, '15000');
 
         $this->postWebhook([
             'event' => 'charge.success',
@@ -367,7 +367,7 @@ class PaystackPaymentTest extends TestCase
     public function test_webhook_is_idempotent(): void
     {
         $member = $this->memberWithTarget('15000');
-        $contribution = $this->pendingContribution($member, '15100');
+        $contribution = $this->pendingContribution($member, '15000');
 
         $payload = [
             'event' => 'charge.success',
@@ -388,7 +388,7 @@ class PaystackPaymentTest extends TestCase
     public function test_webhook_rejects_an_invalid_signature(): void
     {
         $member = $this->memberWithTarget('15000');
-        $contribution = $this->pendingContribution($member, '15100');
+        $contribution = $this->pendingContribution($member, '15000');
 
         $this->postWebhook([
             'event' => 'charge.success',
@@ -403,7 +403,7 @@ class PaystackPaymentTest extends TestCase
     public function test_webhook_ignores_other_events_and_unknown_references(): void
     {
         $member = $this->memberWithTarget('15000');
-        $contribution = $this->pendingContribution($member, '15100');
+        $contribution = $this->pendingContribution($member, '15000');
 
         $this->postWebhook([
             'event' => 'transfer.success',
@@ -423,7 +423,7 @@ class PaystackPaymentTest extends TestCase
         $member = $this->memberWithTarget('15000');
 
         $this->authed($member)
-            ->postJson(self::CONTRIBUTIONS, ['amount' => 15100])
+            ->postJson(self::CONTRIBUTIONS, ['amount' => 15000])
             ->assertStatus(201);
 
         Http::assertSent(function (HttpRequest $request): bool {
@@ -440,7 +440,7 @@ class PaystackPaymentTest extends TestCase
         config(['services.paystack.callback_url' => 'http://localhost:5173/member/contribute/result']);
 
         $member = $this->memberWithTarget('15000');
-        $contribution = $this->pendingContribution($member, '15100');
+        $contribution = $this->pendingContribution($member, '15000');
 
         $response = $this->get('/api/v1/payments/paystack/callback?trxref='.$contribution->reference.'&reference='.$contribution->reference);
 
@@ -458,7 +458,7 @@ class PaystackPaymentTest extends TestCase
         config(['services.paystack.callback_url' => 'http://localhost:5173/member/contribute/result']);
 
         $member = $this->memberWithTarget('15000');
-        $contribution = $this->pendingContribution($member, '15100');
+        $contribution = $this->pendingContribution($member, '15000');
 
         $url = '/api/v1/payments/paystack/callback?trxref='.$contribution->reference.'&reference='.$contribution->reference;
 
@@ -485,7 +485,7 @@ class PaystackPaymentTest extends TestCase
         ]);
 
         $member = $this->memberWithTarget('15000');
-        $contribution = $this->pendingContribution($member, '15100');
+        $contribution = $this->pendingContribution($member, '15000');
 
         $this->get('/api/v1/payments/paystack/callback?trxref='.$contribution->reference.'&reference='.$contribution->reference)
             ->assertRedirect('http://localhost:5173/member/contribute/result?trxref='.$contribution->reference.'&reference='.$contribution->reference);
@@ -510,7 +510,7 @@ class PaystackPaymentTest extends TestCase
         ]);
 
         $member = $this->memberWithTarget('15000');
-        $contribution = $this->pendingContribution($member, '15100');
+        $contribution = $this->pendingContribution($member, '15000');
 
         $this->get('/api/v1/payments/paystack/callback?trxref='.$contribution->reference.'&reference='.$contribution->reference)
             ->assertRedirect('http://localhost:5173/member/contribute/result?trxref='.$contribution->reference.'&reference='.$contribution->reference);

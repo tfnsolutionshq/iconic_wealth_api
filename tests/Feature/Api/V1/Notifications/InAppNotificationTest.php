@@ -148,9 +148,22 @@ class InAppNotificationTest extends TestCase
             'status' => SavingsMonthStatus::OPEN,
         ]);
 
-        // Pay 20,100 gross -> 20,000 net credited to August
+        // Money already reached August, so the member is in sync
+        SavingsContribution::query()->create([
+            'member_id' => $member->id,
+            'savings_month_id' => $august->id,
+            'reference' => 'IWH-SAV-SYNCED',
+            'amount' => '1000.00',
+            'platform_charge' => '0.00',
+            'net_amount' => '1000.00',
+            'channel' => 'paystack',
+            'status' => 'confirmed',
+            'confirmed_at' => now(),
+        ]);
+
+        // Pay 20,000 -> 20,000 credited to August, 20,100 charged
         $resp = $this->actingAs($member)
-            ->postJson('/api/v1/savings/contributions', ['amount' => 20100])
+            ->postJson('/api/v1/savings/contributions', ['amount' => 20000])
             ->assertStatus(201);
 
         $contribution = SavingsContribution::where('reference', $resp->json('data.contribution.reference'))->firstOrFail();

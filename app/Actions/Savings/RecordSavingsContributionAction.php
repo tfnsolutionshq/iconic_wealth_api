@@ -23,9 +23,9 @@ use Illuminate\Support\Facades\DB;
 /**
  * Records a member's savings payment against their current savings month.
  *
- * Setting a personal target is optional: members can contribute directly into
- * their active or next sequential month without setting a target first.
- * Catch-up months require a one-time net payment of at least the global minimum.
+ * Setting a personal target is optional. The amount given is what the member
+ * saves; the platform charge is added on top and charged at checkout. While a
+ * member is catching up, each payment must be at least the cycle minimum.
  */
 final class RecordSavingsContributionAction
 {
@@ -41,35 +41,25 @@ final class RecordSavingsContributionAction
 
     public function execute(User $member, string $amount, ?string $channel = null): SavingsContributionResult
     {
-        $month = $this->periods->activeMonth($member);
-
-        if ($month === null) {
-            [$targetYear, $targetMonthNum] = $this->periods->startPeriod($member);
-        } else {
-            $targetYear = (int) $month->year;
-            $targetMonthNum = (int) $month->month;
-        }
+        [$targetYear, $targetMonthNum] = $this->periods->startPeriod($member);
 
         if ($targetYear > (int) now()->format('Y')) {
             throw new SavingsCycleNotStartedException($targetYear);
         }
 
-        $charge = bcadd($this->settings->platformChargePerPayment($this->settings->yearForMember($member)), '0', 2);
-        $gross = bcadd($amount, '0', 2);
-        $net = bcsub($gross, $charge, 2);
+        $charge = bcadd($this->settings->platformChargePerPayment($targetYear), '0', 2);
+        $net = bcadd($amount, '0', 2);
+        $gross = bcadd($net, $charge, 2);
 
         if (bccomp($net, '0', 2) <= 0) {
-            throw new InvalidContributionAmountException($charge);
+            throw new InvalidContributionAmountException('The payment amount must be greater than zero.');
         }
 
         if ($this->periods->isCatchUpMonth($member, $targetYear, $targetMonthNum)) {
-            $globalMinimum = bcadd($this->settings->minimumPerPayment($this->settings->yearForMember($member)), '0', 2);
+            $minimum = $this->settings->minimumPerPayment($targetYear);
 
-            if (bccomp($net, $globalMinimum, 2) < 0) {
-                throw new InvalidContributionAmountException(
-                    $charge,
-                    "Catch-up payments require at least {$globalMinimum} net (after the {$charge} platform charge)."
-                );
+            if (bccomp($net, $minimum, 2) < 0) {
+                throw new InvalidContributionAmountException("Catch-up payments must be at least {$minimum}.");
             }
         }
 
@@ -82,7 +72,6 @@ final class RecordSavingsContributionAction
 
         $contribution = DB::transaction(function () use (
             $member,
-            $month,
             $targetYear,
             $targetMonthNum,
             $gross,
@@ -93,21 +82,21 @@ final class RecordSavingsContributionAction
             $result,
             $status
         ): SavingsContribution {
-            if ($month === null) {
-                $month = SavingsMonth::query()->firstOrCreate(
-                    [
-                        'member_id' => $member->getKey(),
-                        'year' => $targetYear,
-                        'month' => $targetMonthNum,
-                    ],
-                    [
-                        'period' => SavingsCycle::periodKey($targetYear, $targetMonthNum),
-                        'target_amount' => null,
-                        'status' => SavingsMonthStatus::OPEN,
-                        'target_set_at' => null,
-                    ]
-                );
-            } elseif ($month->status === SavingsMonthStatus::AWAITING_TARGET) {
+            $month = SavingsMonth::query()->firstOrCreate(
+                [
+                    'member_id' => $member->getKey(),
+                    'year' => $targetYear,
+                    'month' => $targetMonthNum,
+                ],
+                [
+                    'period' => SavingsCycle::periodKey($targetYear, $targetMonthNum),
+                    'target_amount' => null,
+                    'status' => SavingsMonthStatus::OPEN,
+                    'target_set_at' => null,
+                ]
+            );
+
+            if ($month->status !== SavingsMonthStatus::OPEN) {
                 $month->forceFill(['status' => SavingsMonthStatus::OPEN])->save();
             }
 

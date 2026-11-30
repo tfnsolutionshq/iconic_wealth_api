@@ -496,8 +496,10 @@ class InterestConfigTest extends TestCase
 
         // Late member: paid July on Aug 6th (after the 5th)
         $lateMember = User::factory()->member()->create(['first_name' => 'Kunle', 'last_name' => 'Ojo']);
+        $lmJun = SavingsMonth::create(['member_id' => $lateMember->id, 'year' => 2026, 'month' => 6, 'status' => SavingsMonthStatus::LOCKED, 'target_amount' => 30000]);
+        SavingsContribution::create(['savings_month_id' => $lmJun->id, 'member_id' => $lateMember->id, 'reference' => 'REF-LM-6', 'channel' => 'card', 'amount' => 30000, 'platform_charge' => 0, 'net_amount' => 30000, 'status' => SavingsContributionStatus::CONFIRMED, 'confirmed_at' => '2026-06-10 09:00:00']);
         $lmJul = SavingsMonth::create(['member_id' => $lateMember->id, 'year' => 2026, 'month' => 7, 'status' => SavingsMonthStatus::LOCKED, 'target_amount' => 80000]);
-        SavingsContribution::create(['savings_month_id' => $lmJul->id, 'member_id' => $lateMember->id, 'reference' => 'REF-LM-7', 'channel' => 'card', 'amount' => 80000, 'platform_charge' => 0, 'net_amount' => 80000, 'status' => SavingsContributionStatus::CONFIRMED, 'confirmed_at' => '2026-08-06 09:00:00']);
+        SavingsContribution::create(['savings_month_id' => $lmJul->id, 'member_id' => $lateMember->id, 'reference' => 'REF-LM-7', 'channel' => 'card', 'amount' => 50000, 'platform_charge' => 0, 'net_amount' => 50000, 'status' => SavingsContributionStatus::CONFIRMED, 'confirmed_at' => '2026-08-06 09:00:00']);
 
         $configId = $this->actingAs($admin)->postJson(self::INTEREST_URL, [
             'year'               => 2026,

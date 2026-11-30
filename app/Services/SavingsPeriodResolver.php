@@ -4,21 +4,27 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Enums\SavingsContributionStatus;
 use App\Enums\SavingsMonthStatus;
 use App\Exceptions\SavingsCycleNotAssignedException;
+use App\Models\SavingsContribution;
 use App\Models\SavingsCycle;
 use App\Models\SavingsMonth;
 use App\Models\User;
 use App\Support\SavingsCycle as SavingsCycleHelper;
+use Carbon\CarbonImmutable;
 use DateTimeInterface;
 
 /**
- * Works out which savings month a member is currently saving into and which
- * month a new target should open.
+ * Works out which savings month a member's money is due in.
  *
- * Cycle resolution:
- *   - If the member has a savings_cycle_id, use that cycle's year.
- *   - Otherwise fall back to the current calendar year.
+ * A member is "in sync" from the first time confirmed money reaches the current
+ * calendar month. Until then they are catching up: payments fill January
+ * onwards, and no month is forfeited until catch-up closes with November's
+ * deadline (5 December). Once in sync, a skipped month is forfeited.
+ *
+ * Cycle resolution: the year of the member's assigned savings cycle. A member
+ * without one cannot save.
  */
 final class SavingsPeriodResolver
 {
@@ -28,102 +34,152 @@ final class SavingsPeriodResolver
     }
 
     /**
-     * The member's current savings month: the earliest month still accepting
-     * contributions, or null when the member has none open.
+     * The existing month the next payment goes into, or null when it has not
+     * been created yet.
      */
-    public function activeMonth(User $member): ?SavingsMonth
+    public function activeMonth(User $member, ?DateTimeInterface $now = null): ?SavingsMonth
     {
+        if ($this->resolveCycleYear($member, 0) === null) {
+            return $member->savingsMonths()->active()->orderBy('year')->orderBy('month')->first();
+        }
+
+        [$year, $month] = $this->startPeriod($member, $now);
+
         return $member->savingsMonths()
             ->active()
-            ->orderBy('year')
-            ->orderBy('month')
+            ->where('year', $year)
+            ->where('month', $month)
             ->first();
     }
 
     /**
-     * The period a newly created savings month should cover.
+     * The period the member's next payment or target applies to.
      *
      * @return array{0: int, 1: int} [year, month]
      */
     public function startPeriod(User $member, ?DateTimeInterface $now = null): array
     {
-        $now ??= now();
-        $cycleYear = $this->resolveCycleYear($member, (int) $now->format('Y'));
+        $now = CarbonImmutable::instance($now ?? now());
+        $cycleYear = $this->resolveCycleYear($member, $now->year);
 
         if ($cycleYear === null) {
             throw new SavingsCycleNotAssignedException();
         }
 
-        $firstOfCycle = [$cycleYear, SavingsCycleHelper::FIRST_MONTH];
+        if ($cycleYear > $now->year) {
+            return [$cycleYear, SavingsCycleHelper::FIRST_MONTH];
+        }
+
+        if (! $this->isSynced($member)) {
+            return $this->catchUpPeriod($member, $now);
+        }
+
+        $firstOpen = $this->firstOpenPeriod($now);
+
+        $active = $member->savingsMonths()
+            ->active()
+            ->where('period', '>=', SavingsCycleHelper::periodKey(...$firstOpen))
+            ->orderBy('period')
+            ->first();
+
+        if ($active !== null) {
+            return [(int) $active->year, (int) $active->month];
+        }
 
         $latest = $member->savingsMonths()
             ->orderByDesc('year')
             ->orderByDesc('month')
             ->first();
 
-        if ($latest === null) {
-            return $firstOfCycle;
-        }
+        $afterLatest = $latest === null
+            ? [$cycleYear, SavingsCycleHelper::FIRST_MONTH]
+            : SavingsCycleHelper::nextPeriod((int) $latest->year, (int) $latest->month);
 
-        $afterLatest = SavingsCycleHelper::nextPeriod((int) $latest->year, (int) $latest->month);
-
-        return SavingsCycleHelper::laterPeriod($firstOfCycle, $afterLatest);
+        return SavingsCycleHelper::laterPeriod($firstOpen, $afterLatest);
     }
 
     /**
-     * Determines whether a member joined mid-cycle in the given year (approved after Month 1).
+     * When confirmed money first reached the calendar month it was paid in, or
+     * null when the member has never been in sync.
      */
-    public function isMidYearJoiner(User $member, int $year): bool
+    public function syncedAt(User $member, ?string $exceptContributionId = null): ?DateTimeInterface
     {
-        if ($member->approved_at === null) {
-            return false;
-        }
+        return $member->savingsContributions()
+            ->where('status', SavingsContributionStatus::CONFIRMED->value)
+            ->whereNotNull('confirmed_at')
+            ->when($exceptContributionId !== null, fn ($query) => $query->whereKeyNot($exceptContributionId))
+            ->with('savingsMonth')
+            ->orderBy('confirmed_at')
+            ->get()
+            ->first(function (SavingsContribution $contribution): bool {
+                $paidAt = $contribution->confirmed_at;
+                $currentPeriod = SavingsCycleHelper::periodKey(
+                    $paidAt->year,
+                    min($paidAt->month, SavingsCycleHelper::LAST_MONTH)
+                );
 
-        $approvedYear = (int) $member->approved_at->format('Y');
-        $approvedMonth = (int) $member->approved_at->format('n');
+                return $contribution->savingsMonth !== null
+                    && $contribution->savingsMonth->period >= $currentPeriod;
+            })
+            ?->confirmed_at;
+    }
 
-        return $approvedYear === $year && $approvedMonth > SavingsCycleHelper::FIRST_MONTH;
+    public function isSynced(User $member, ?string $exceptContributionId = null): bool
+    {
+        return $this->syncedAt($member, $exceptContributionId) !== null;
     }
 
     /**
-     * Whether a specific month is a mandatory catch-up month (strictly prior
-     * to the member's approval month in that cycle year).
+     * Whether catch-up for a year is still possible: it closes with November.
      */
-    public function isCatchUpMonth(User $member, int $year, int $month): bool
+    public function isCatchUpOpen(int $year, ?DateTimeInterface $now = null): bool
     {
-        if (! $this->isMidYearJoiner($member, $year)) {
-            return false;
-        }
+        $now = CarbonImmutable::instance($now ?? now());
 
-        $approvedMonth = (int) $member->approved_at->format('n');
+        return $year === $now->year
+            && $now->lt(SavingsCycleHelper::deadline($year, SavingsCycleHelper::LAST_MONTH));
+    }
 
-        return $month < $approvedMonth;
+    /**
+     * Whether a month is a past month the member still catches up on.
+     */
+    public function isCatchUpMonth(User $member, int $year, int $month, ?DateTimeInterface $now = null): bool
+    {
+        $now = CarbonImmutable::instance($now ?? now());
+        $cycleYear = $this->resolveCycleYear($member, $year);
+
+        return ($cycleYear === null || $cycleYear <= $year)
+            && $this->isCatchUpOpen($year, $now)
+            && $month < min($now->month, SavingsCycleHelper::LAST_MONTH)
+            && ! $this->isSynced($member);
     }
 
     /**
      * Whether a month is protected from 5th-of-the-month auto-defaulting.
      */
-    public function isProtectedFromDefault(User $member, int $year, int $month): bool
+    public function isProtectedFromDefault(User $member, int $year, int $month, ?DateTimeInterface $now = null): bool
     {
-        if ($this->isCatchUpMonth($member, $year, $month)) {
-            return true;
+        $now = CarbonImmutable::instance($now ?? now());
+
+        return $now->lt(SavingsCycleHelper::deadline($year, SavingsCycleHelper::LAST_MONTH))
+            && ! $this->isSynced($member);
+    }
+
+    /**
+     * The earliest saving month whose deadline has not passed.
+     *
+     * @return array{0: int, 1: int} [year, month]
+     */
+    public function firstOpenPeriod(?DateTimeInterface $now = null): array
+    {
+        $now = CarbonImmutable::instance($now ?? now());
+        $period = [$now->year - 1, SavingsCycleHelper::LAST_MONTH];
+
+        while (SavingsCycleHelper::deadline(...$period)->lte($now)) {
+            $period = SavingsCycleHelper::nextPeriod(...$period);
         }
 
-        if (! $this->isMidYearJoiner($member, $year)) {
-            return false;
-        }
-
-        $approvedMonth = (int) $member->approved_at->format('n');
-
-        if ($month === $approvedMonth) {
-            return $member->savingsMonths()
-                ->where('year', $year)
-                ->where('month', '<', $approvedMonth)
-                ->where('status', '!=', SavingsMonthStatus::LOCKED->value)
-                ->exists();
-        }
-
-        return false;
+        return $period;
     }
 
     /**
@@ -143,5 +199,33 @@ final class SavingsPeriodResolver
         }
 
         return null;
+    }
+
+    /**
+     * The earliest unfilled past month, else the current month.
+     *
+     * @return array{0: int, 1: int} [year, month]
+     */
+    private function catchUpPeriod(User $member, CarbonImmutable $now): array
+    {
+        $year = $now->year;
+
+        if (! $this->isCatchUpOpen($year, $now)) {
+            return [$year + 1, SavingsCycleHelper::FIRST_MONTH];
+        }
+
+        $current = min($now->month, SavingsCycleHelper::LAST_MONTH);
+        $minimum = $this->settings->minimumPerPayment($year);
+        $rows = $member->savingsMonths()->where('year', $year)->get()->keyBy('month');
+
+        for ($month = SavingsCycleHelper::FIRST_MONTH; $month < $current; $month++) {
+            $row = $rows->get($month);
+
+            if ($row === null || ($row->status !== SavingsMonthStatus::LOCKED && ! $row->minimumMet($minimum))) {
+                return [$year, $month];
+            }
+        }
+
+        return [$year, $current];
     }
 }

@@ -8,6 +8,7 @@ use App\Enums\SavingsContributionStatus;
 use App\Enums\SavingsLockType;
 use App\Enums\SavingsMonthStatus;
 use App\Models\SavingsMonth;
+use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\InAppNotifier;
 use App\Services\SavingsPeriodResolver;
@@ -18,9 +19,9 @@ use DateTimeInterface;
 /**
  * Closes every savings month whose deadline has passed.
  *
- * A month that has saved at least the global minimum (e.g. 10,000) is locked;
- * a month below the global minimum is closed as defaulted unless it is a
- * protected catch-up month for a mid-year joiner.
+ * A month that has saved at least the cycle minimum (e.g. 10,000) is locked;
+ * one below it is closed as defaulted unless the member is still catching up.
+ * Closed months with no record at all are then recorded as defaulted.
  */
 final class AutoLockSavingsMonthsAction
 {
@@ -59,17 +60,16 @@ final class AutoLockSavingsMonthsAction
         $defaulted = 0;
 
         foreach ($months as $savingsMonth) {
-            $globalMinimum = $this->settings->minimumPerPayment(
-                $savingsMonth->member !== null ? $this->settings->yearForMember($savingsMonth->member) : null
-            );
+            $globalMinimum = $this->settings->minimumPerPayment((int) $savingsMonth->year);
             if ($savingsMonth->minimumMet($globalMinimum)) {
                 $status = SavingsMonthStatus::LOCKED;
             } elseif ($savingsMonth->member !== null && $this->periods->isProtectedFromDefault(
                 $savingsMonth->member,
                 (int) $savingsMonth->year,
-                (int) $savingsMonth->month
+                (int) $savingsMonth->month,
+                $now
             )) {
-                // Unmet catch-up months are protected from 5th-of-the-month auto-defaulting
+                // Members still catching up are not defaulted before 5 December
                 continue;
             } else {
                 $status = SavingsMonthStatus::DEFAULTED;
@@ -127,6 +127,67 @@ final class AutoLockSavingsMonthsAction
             }
         }
 
+        $defaulted += $this->recordSkippedMonths($now);
+
         return ['locked' => $locked, 'defaulted' => $defaulted];
+    }
+
+    /**
+     * Creates a defaulted record for every closed month a member never paid
+     * into, from their first month of the year (January once they have been
+     * in sync in an earlier year).
+     */
+    private function recordSkippedMonths(DateTimeInterface $now): int
+    {
+        [$year, $lastClosed] = SavingsCycle::previousPeriod(...$this->periods->firstOpenPeriod($now));
+
+        $members = User::query()
+            ->members()
+            ->active()
+            ->whereHas('savingsMonths', fn ($query) => $query->whereIn('year', [$year - 1, $year]))
+            ->get();
+
+        $recorded = 0;
+
+        foreach ($members as $member) {
+            $isSynced = $this->periods->isSynced($member);
+
+            if (! $isSynced && $this->periods->isProtectedFromDefault($member, $year, $lastClosed, $now)) {
+                continue;
+            }
+
+            $existing = $member->savingsMonths()->where('year', $year)->pluck('month');
+            $continuing = $isSynced && $member->savingsMonths()->where('year', $year - 1)->exists();
+            $from = $continuing ? SavingsCycle::FIRST_MONTH : $existing->min();
+
+            if ($from === null) {
+                continue;
+            }
+
+            for ($number = (int) $from; $number <= $lastClosed; $number++) {
+                if ($existing->contains($number)) {
+                    continue;
+                }
+
+                $month = SavingsMonth::query()->create([
+                    'member_id' => $member->getKey(),
+                    'year' => $year,
+                    'month' => $number,
+                    'status' => SavingsMonthStatus::DEFAULTED,
+                    'lock_type' => SavingsLockType::AUTO,
+                    'locked_at' => $now,
+                ]);
+
+                $this->auditLogger->log(null, 'savings.month.auto-closed', $month, [
+                    'period' => $month->period,
+                    'status' => SavingsMonthStatus::DEFAULTED->value,
+                    'saved_amount' => '0.00',
+                ]);
+
+                $recorded++;
+            }
+        }
+
+        return $recorded;
     }
 }

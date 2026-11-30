@@ -45,12 +45,15 @@ final class ConfirmSavingsContributionAction
                 ])->save();
             }
 
+            $paid = (string) $contribution->amount;
+            $paidNet = (string) $contribution->net_amount;
+
             $contribution = $this->allocator->execute($contribution);
 
             $this->auditLogger->log($contribution->member, 'savings.contribution.confirmed', $contribution, [
                 'reference' => $contribution->reference,
-                'amount' => $contribution->amount,
-                'net_amount' => $contribution->net_amount,
+                'amount' => $paid,
+                'net_amount' => $paidNet,
                 'status' => SavingsContributionStatus::CONFIRMED->value,
                 'source' => $source,
             ]);

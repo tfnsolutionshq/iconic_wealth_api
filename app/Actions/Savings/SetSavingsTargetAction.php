@@ -63,10 +63,11 @@ final class SetSavingsTargetAction
     {
         [$year, $monthNumber] = $this->periods->startPeriod($member);
 
-        $month = SavingsMonth::query()->create([
+        $month = SavingsMonth::query()->updateOrCreate([
             'member_id' => $member->getKey(),
             'year' => $year,
             'month' => $monthNumber,
+        ], [
             'period' => SavingsCycle::periodKey($year, $monthNumber),
             'target_amount' => $target,
             'status' => SavingsMonthStatus::OPEN,

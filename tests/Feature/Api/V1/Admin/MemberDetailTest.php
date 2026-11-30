@@ -132,10 +132,8 @@ class MemberDetailTest extends TestCase
 
         $this->postJson("/api/v1/admin/interest/{$config->id}/calculate")->assertOk();
 
-        // The fixture confirms every month on 28 September, so earlier months are late
-        $this->getJson($url)
-            ->assertJsonPath('data.savings_year.interest.status', 'forfeited')
-            ->assertJsonPath('data.savings_year.interest.reason', 'Paid January to August after the 5th');
+        // Everything was confirmed at once on reaching September, so it is catch-up, not late
+        $this->getJson($url)->assertJsonPath('data.savings_year.interest.status', 'eligible');
     }
 
     public function test_support_does_not_see_transactions(): void
