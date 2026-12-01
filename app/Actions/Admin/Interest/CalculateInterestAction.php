@@ -57,6 +57,7 @@ final class CalculateInterestAction
                 $memberRows[] = [
                     'member'            => $member,
                     'contributions'     => $eval['contributions'],
+                    'amount_months'     => $eval['amount_months'],
                     'forfeiture_type'   => $eval['forfeiture_type'],
                     'forfeiture_reason' => $eval['forfeiture_reason'],
                 ];
@@ -73,11 +74,7 @@ final class CalculateInterestAction
 
                 $appliedRate = InterestRangeHelper::resolveRateForAmount($row['contributions'], $interestConfig);
 
-                $rawInterest = bcmul(
-                    $row['contributions'],
-                    bcdiv($appliedRate, '100', 8),
-                    6
-                );
+                $rawInterest = InterestFormula::interest($row['amount_months'], $appliedRate);
 
                 $interest = $isForfeited ? '0.00' : $this->applyRounding($rawInterest, $interestConfig->rounding);
 
@@ -85,6 +82,7 @@ final class CalculateInterestAction
                     'interest_config_id'  => $interestConfig->id,
                     'member_id'           => $row['member']->id,
                     'total_contributions' => $row['contributions'],
+                    'amount_months'       => $row['amount_months'],
                     'share_percent'       => $sharePercent,
                     'applied_rate'        => $appliedRate,
                     'interest_amount'     => $interest,
@@ -214,7 +212,7 @@ final class CalculateInterestAction
     /**
      * Sums all confirmed contributions for the year and classifies missed vs. late forfeitures.
      *
-     * @return array{contributions: string, forfeiture_type: ?string, forfeiture_reason: ?string}
+     * @return array{contributions: string, amount_months: string, forfeiture_type: ?string, forfeiture_reason: ?string}
      */
     private function evaluateMember(User $member, InterestConfig $config): array
     {
@@ -230,6 +228,7 @@ final class CalculateInterestAction
         $syncedAt = $this->periods->syncedAt($member);
 
         $total = '0.00';
+        $amountMonths = '0.00';
         $missedMonths = [];
         $lateMonths = [];
 
@@ -240,6 +239,9 @@ final class CalculateInterestAction
 
             foreach ($month->contributions as $contribution) {
                 $monthSaved = bcadd($monthSaved, (string) $contribution->net_amount, 2);
+
+                $held = InterestFormula::monthsHeld((int) $month->year, (int) $month->month, $contribution->confirmed_at);
+                $amountMonths = bcadd($amountMonths, bcmul((string) $contribution->net_amount, (string) $held, 2), 2);
 
                 if ($syncedAt !== null
                     && $contribution->confirmed_at !== null
@@ -265,6 +267,7 @@ final class CalculateInterestAction
         if (! empty($missedMonths)) {
             return [
                 'contributions'     => $total,
+                'amount_months'     => $amountMonths,
                 'forfeiture_type'   => 'missed',
                 'forfeiture_reason' => 'Missed '.$this->formatMonthList($missedMonths),
             ];
@@ -273,6 +276,7 @@ final class CalculateInterestAction
         if (! empty($lateMonths)) {
             return [
                 'contributions'     => $total,
+                'amount_months'     => $amountMonths,
                 'forfeiture_type'   => 'late',
                 'forfeiture_reason' => 'Paid '.$this->formatMonthList($lateMonths).' after the 5th',
             ];
@@ -280,6 +284,7 @@ final class CalculateInterestAction
 
         return [
             'contributions'     => $total,
+            'amount_months'     => $amountMonths,
             'forfeiture_type'   => null,
             'forfeiture_reason' => null,
         ];

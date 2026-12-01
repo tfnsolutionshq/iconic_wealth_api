@@ -18,6 +18,7 @@ class InterestEntry extends Model
         'interest_config_id',
         'member_id',
         'total_contributions',
+        'amount_months',
         'share_percent',
         'applied_rate',
         'interest_amount',
@@ -32,6 +33,7 @@ class InterestEntry extends Model
     {
         return [
             'total_contributions' => 'decimal:2',
+            'amount_months'       => 'decimal:2',
             'share_percent'       => 'decimal:4',
             'applied_rate'        => 'decimal:2',
             'interest_amount'     => 'decimal:2',

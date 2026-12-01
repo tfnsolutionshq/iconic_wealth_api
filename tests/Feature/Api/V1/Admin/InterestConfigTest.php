@@ -314,9 +314,9 @@ class InterestConfigTest extends TestCase
 
         $configId = $createResponse->json('data.id');
 
-        $memberTier1 = $this->createMemberWithSavings(2026, 1100); // 5% -> 55.00
-        $memberTier2 = $this->createMemberWithSavings(2026, 1400); // 10% -> 140.00
-        $memberTier3 = $this->createMemberWithSavings(2026, 2000); // 15% -> 300.00
+        $memberTier1 = $this->createMemberWithSavings(2026, 1100); // 5% for 11 months -> 49.73
+        $memberTier2 = $this->createMemberWithSavings(2026, 1400); // 10% for 11 months -> 126.58
+        $memberTier3 = $this->createMemberWithSavings(2026, 2000); // 15% for 11 months -> 271.23
 
         // Run calculation
         $this->actingAs($admin)
@@ -331,15 +331,15 @@ class InterestConfigTest extends TestCase
 
         $entry1 = $entries->firstWhere('member.id', $memberTier1->id);
         $this->assertEquals(5.00, $entry1['applied_rate']);
-        $this->assertEquals(55.00, $entry1['interest_amount']);
+        $this->assertEquals(49.73, $entry1['interest_amount']);
 
         $entry2 = $entries->firstWhere('member.id', $memberTier2->id);
         $this->assertEquals(10.00, $entry2['applied_rate']);
-        $this->assertEquals(140.00, $entry2['interest_amount']);
+        $this->assertEquals(126.58, $entry2['interest_amount']);
 
         $entry3 = $entries->firstWhere('member.id', $memberTier3->id);
         $this->assertEquals(15.00, $entry3['applied_rate']);
-        $this->assertEquals(300.00, $entry3['interest_amount']);
+        $this->assertEquals(271.23, $entry3['interest_amount']);
     }
 
     public function test_config_exposes_current_stage_and_completed_stages_throughout_workflow(): void
@@ -519,7 +519,7 @@ class InterestConfigTest extends TestCase
             ->assertJsonPath('data.late_forfeited', 1)
             ->assertJsonPath('data.missed_forfeited', 1)
             ->assertJsonPath('data.eligible_contributions', 685000)
-            ->assertJsonPath('data.total_interest', 6850);
+            ->assertJsonPath('data.total_interest', 6193);
 
         // Entries endpoint returns unified summary, 3-decimal eligible-only share_percent, and pagination meta
         $entriesResp = $this->actingAs($admin)
@@ -536,7 +536,7 @@ class InterestConfigTest extends TestCase
         $entries = collect($entriesResp->json('data.entries'));
         $funmi = $entries->firstWhere('member.id', $eligible1->id);
         $this->assertEquals(round(235000 / 685000 * 100, 3), $funmi['share_percent']);
-        $this->assertEquals(2350, $funmi['interest_amount']);
+        $this->assertEquals(2125, $funmi['interest_amount']);
 
         $emeka = $entries->firstWhere('member.id', $missedMember->id);
         $this->assertEquals(105000, $emeka['total_contributions']);
@@ -576,13 +576,13 @@ class InterestConfigTest extends TestCase
             ->postJson(self::INTEREST_URL."/{$configId}/entries/{$kunle['id']}/exception")
             ->assertOk()
             ->assertJsonPath('data.entry.status', 'exception')
-            ->assertJsonPath('data.entry.interest_amount', 800)
+            ->assertJsonPath('data.entry.interest_amount', 312)
             ->assertJsonPath('data.summary.eligible', 3)
             ->assertJsonPath('data.summary.forfeited', 1)
             ->assertJsonPath('data.summary.late_forfeited', 0)
             ->assertJsonPath('data.summary.missed_forfeited', 1)
             ->assertJsonPath('data.summary.eligible_contributions', 765000)
-            ->assertJsonPath('data.summary.total_interest', 7650);
+            ->assertJsonPath('data.summary.total_interest', 6505);
     }
 
     public function test_index_is_paginated_and_stage_7_notify_sends_member_notifications(): void
@@ -624,7 +624,7 @@ class InterestConfigTest extends TestCase
             ->assertJsonPath('data.0.eligible_members', 1)
             ->assertJsonPath('data.0.forfeited_members', 1)
             ->assertJsonPath('data.0.eligible_contributions', 100000)
-            ->assertJsonPath('data.0.total_interest', 10000);
+            ->assertJsonPath('data.0.total_interest', 9041);
         $this->actingAs($submitter)->postJson(self::INTEREST_URL."/{$configId}/submit", ['note' => 'Ready'])->assertOk();
         $this->actingAs($approver)->postJson(self::INTEREST_URL."/{$configId}/approve")->assertOk();
 

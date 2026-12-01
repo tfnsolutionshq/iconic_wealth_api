@@ -88,14 +88,23 @@ final class InterestRangeHelper
             return (string) ($config->rate ?? '0.00');
         }
 
-        foreach ($ranges as $range) {
-            $from = (string) $range->from_amount;
+        $tiers = $ranges->sort(fn ($a, $b): int => bccomp((string) $a->from_amount, (string) $b->from_amount, 2))->values();
+
+        foreach ($tiers as $index => $range) {
+            if (bccomp($amount, (string) $range->from_amount, 2) < 0) {
+                continue;
+            }
+
             $to = $range->to_amount !== null ? (string) $range->to_amount : null;
+            $next = $tiers->get($index + 1);
 
-            $aboveOrEqualFrom = bccomp($amount, $from, 2) >= 0;
-            $belowOrEqualTo = $to === null || bccomp($amount, $to, 2) <= 0;
+            // Tiers may be written as "to 100,000" then "from 100,001": an amount
+            // in between still belongs to the lower tier
+            $belongs = $to === null
+                || bccomp($amount, $to, 2) <= 0
+                || ($next !== null && bccomp($amount, (string) $next->from_amount, 2) < 0);
 
-            if ($aboveOrEqualFrom && $belowOrEqualTo) {
+            if ($belongs) {
                 return (string) $range->rate;
             }
         }

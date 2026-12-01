@@ -79,6 +79,7 @@ final class TransitionInterestConfigAction
     {
         abort_unless($interestConfig->status === InterestConfigStatus::SUBMITTED, Response::HTTP_UNPROCESSABLE_ENTITY, 'Only submitted configurations can be approved.');
         abort_if($interestConfig->submitted_by_id === $actor->id, Response::HTTP_FORBIDDEN, 'You cannot approve a configuration you submitted.');
+        $this->assertCurrentFormula($interestConfig);
 
         DB::transaction(function () use ($interestConfig, $actor): void {
             $interestConfig->update([
@@ -221,16 +222,14 @@ final class TransitionInterestConfigAction
             'Cannot grant exception at this stage.'
         );
 
+        $this->assertCurrentFormula($interestConfig);
+
         $interestConfig->loadMissing('ranges');
 
         DB::transaction(function () use ($entry, $interestConfig, $actor): void {
             $appliedRate = InterestRangeHelper::resolveRateForAmount((string) $entry->total_contributions, $interestConfig);
 
-            $rawInterest = bcmul(
-                (string) $entry->total_contributions,
-                bcdiv($appliedRate, '100', 8),
-                6
-            );
+            $rawInterest = InterestFormula::interest((string) $entry->amount_months, $appliedRate);
 
             $entry->update([
                 'status'                  => InterestEntryStatus::EXCEPTION,
@@ -364,5 +363,18 @@ final class TransitionInterestConfigAction
             'forfeited_notified'  => $forfeitedCount,
             'members_notified_at' => $interestConfig->fresh()->members_notified_at?->toIso8601String() ?? now()->toIso8601String(),
         ];
+    }
+
+    /**
+     * Figures worked out with an earlier formula must be calculated again before
+     * they can be approved or changed.
+     */
+    private function assertCurrentFormula(InterestConfig $interestConfig): void
+    {
+        abort_if(
+            $interestConfig->entries()->whereNull('amount_months')->exists(),
+            Response::HTTP_UNPROCESSABLE_ENTITY,
+            'These figures were calculated with the previous interest formula. Calculate again first (a submitted configuration must be returned before recalculating).'
+        );
     }
 }
