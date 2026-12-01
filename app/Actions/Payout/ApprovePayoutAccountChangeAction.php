@@ -23,11 +23,15 @@ final class ApprovePayoutAccountChangeAction
 
     public function execute(User $admin, PayoutBankAccountChangeRequest $changeRequest): PayoutBankAccountChangeRequest
     {
-        if (! $changeRequest->isPending()) {
-            throw new InvalidPayoutAccountChangeRequestStatusException($changeRequest->status->value);
-        }
-
         return DB::transaction(function () use ($admin, $changeRequest): PayoutBankAccountChangeRequest {
+            // One bank operation per member at a time; the status is read under that lock
+            User::query()->whereKey($changeRequest->user_id)->lockForUpdate()->firstOrFail();
+            $changeRequest = PayoutBankAccountChangeRequest::query()->lockForUpdate()->findOrFail($changeRequest->getKey());
+
+            if (! $changeRequest->isPending()) {
+                throw new InvalidPayoutAccountChangeRequestStatusException($changeRequest->status->value);
+            }
+
             // Update or create the member's active payout bank account
             /** @var User $member */
             $member = $changeRequest->user;
@@ -43,7 +47,8 @@ final class ApprovePayoutAccountChangeAction
                 'is_active' => true,
                 'verified_at' => now(),
             ]);
-            $account->save();
+            $account->forceFill(['set_by_id' => null])->save();
+            $member->markSecurityChange();
 
             // Mark change request approved
             $changeRequest->forceFill([

@@ -17,6 +17,7 @@ use App\Services\InAppNotifier;
 use App\Services\PaystackService;
 use App\Services\SavingsPeriodResolver;
 use App\Services\SavingsSettings;
+use App\Support\Roles;
 use App\Support\SavingsCycle;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
@@ -58,9 +59,21 @@ final class UpdateMemberAction
         $bank = $this->resolveBankChange($member, $data);
 
         $changed = DB::transaction(function () use ($actor, $member, $data, $reason, $bank): array {
+            // Serialises with the member's own bank requests and reviews of them
+            User::query()->whereKey($member->getKey())->lockForUpdate()->firstOrFail();
+
             $changes = $this->applyProfile($member, $data);
 
+            // Checked again on what actually changed; throwing rolls the edit back
+            abort_if(
+                array_intersect(['email', 'phone'], array_keys($changes)) !== [] && ! $actor->hasRole(Roles::SUPER_ADMIN),
+                403,
+                'Only a super administrator can change the email or phone number.'
+            );
+
             if ($bank !== null) {
+                abort_unless($actor->hasRole(Roles::SUPER_ADMIN), 403, 'Only a super administrator can change bank details.');
+
                 $changes += $this->applyBank($actor, $member, $bank);
             }
 
@@ -70,6 +83,10 @@ final class UpdateMemberAction
 
             if ($changes === []) {
                 throw new NoMemberChangesException();
+            }
+
+            if (array_intersect(['email', 'phone', 'payout_account'], array_keys($changes)) !== []) {
+                $member->markSecurityChange();
             }
 
             $labels = implode(', ', array_map(
@@ -174,7 +191,8 @@ final class UpdateMemberAction
 
         $from = $describe($account->bank_name, $account->account_number, $account->account_name);
 
-        $account->fill($bank + ['currency' => 'NGN', 'is_active' => true, 'verified_at' => now()])->save();
+        $account->fill($bank + ['currency' => 'NGN', 'is_active' => true, 'verified_at' => now()]);
+        $account->forceFill(['set_by_id' => $actor->getKey()])->save();
         $member->setRelation('payoutBankAccount', $account);
 
         // A request still pending would otherwise overwrite this change when approved

@@ -103,6 +103,7 @@ class ActivityController extends Controller
                 fn (Builder $q) => $q->whereIn('type', [
                     WalletTransactionType::PAYOUT->value,
                     WalletTransactionType::WITHDRAWAL->value,
+                    WalletTransactionType::REVERSAL->value,
                 ])
             )
             ->when(

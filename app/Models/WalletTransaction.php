@@ -20,6 +20,8 @@ class WalletTransaction extends Model
         'reference',
         'type',
         'amount',
+        'balance_before',
+        'balance_after',
         'status',
         'gateway_reference',
         'channel',
@@ -31,6 +33,8 @@ class WalletTransaction extends Model
     {
         return [
             'amount' => 'decimal:2',
+            'balance_before' => 'decimal:2',
+            'balance_after' => 'decimal:2',
             'type' => WalletTransactionType::class,
             'status' => WalletTransactionStatus::class,
             'completed_at' => 'datetime',

@@ -24,6 +24,7 @@ final class ChangePasswordAction
     {
         return DB::transaction(function () use ($user, $newPassword): User {
             $user->forceFill(['password' => $newPassword])->save();
+            $user->markSecurityChange();
 
             $currentToken = $user->currentAccessToken();
             $tokens = $user->tokens();

@@ -33,6 +33,13 @@ final class SetupPayoutBankAccountAction
         $bankName = $this->paystack->findBankName($data->bankCode);
 
         return DB::transaction(function () use ($member, $data, $resolved, $bankName): PayoutBankAccount {
+            // One bank operation per member at a time
+            User::query()->whereKey($member->getKey())->lockForUpdate()->firstOrFail();
+
+            if ($member->payoutBankAccount()->exists()) {
+                throw new PayoutAccountAlreadyExistsException();
+            }
+
             /** @var PayoutBankAccount $account */
             $account = $member->payoutBankAccount()->create([
                 'bank_name' => $bankName,
@@ -43,6 +50,8 @@ final class SetupPayoutBankAccountAction
                 'is_active' => true,
                 'verified_at' => now(),
             ]);
+
+            $member->markSecurityChange();
 
             $this->auditLogger->log($member, 'payout_account.setup', $account, [
                 'bank_name' => $account->bank_name,

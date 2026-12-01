@@ -8,6 +8,7 @@ use App\Exceptions\BankAccountVerificationFailedException;
 use App\Exceptions\PaymentInitializationFailedException;
 use App\Exceptions\PaymentVerificationFailedException;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Route;
@@ -73,6 +74,123 @@ final class PaystackService
             throw new PaymentVerificationFailedException(
                 (string) ($response->json('message') ?: 'The payment could not be verified. Please try again.')
             );
+        }
+
+        return $this->data($response->json('data'), initialization: false);
+    }
+
+    /**
+     * The Naira balance available for transfers, in kobo.
+     */
+    public function availableBalance(): int
+    {
+        try {
+            $response = $this->transferClient()->get($this->baseUrl().'/balance');
+        } catch (ConnectionException) {
+            throw new PaymentVerificationFailedException('The payment gateway is currently unreachable. Please try again.');
+        }
+
+        if (! $response->successful() || $response->json('status') !== true) {
+            throw new PaymentVerificationFailedException(
+                (string) ($response->json('message') ?: 'The Paystack balance could not be read.')
+            );
+        }
+
+        foreach ((array) $response->json('data') as $entry) {
+            if (($entry['currency'] ?? null) === 'NGN') {
+                return (int) $entry['balance'];
+            }
+        }
+
+        return 0;
+    }
+
+    /**
+     * Register the bank account a transfer goes to. No money moves here.
+     */
+    public function createTransferRecipient(string $name, string $accountNumber, string $bankCode): string
+    {
+        try {
+            $response = $this->transferClient()->post($this->baseUrl().'/transferrecipient', [
+                'type' => 'nuban',
+                'name' => $name,
+                'account_number' => $accountNumber,
+                'bank_code' => $bankCode,
+                'currency' => 'NGN',
+            ]);
+        } catch (ConnectionException) {
+            throw new PaymentInitializationFailedException('The payment gateway is currently unreachable. Please try again.');
+        }
+
+        $code = $response->json('data.recipient_code');
+
+        if (! $response->successful() || $response->json('status') !== true || ! is_string($code) || $code === '') {
+            throw new PaymentInitializationFailedException(
+                (string) ($response->json('message') ?: 'Paystack did not accept the bank account.')
+            );
+        }
+
+        return $code;
+    }
+
+    /**
+     * Send money. Never retried: when the outcome is unclear the caller must
+     * check with verifyTransfer() using the same reference.
+     *
+     * @return array{outcome: 'accepted'|'refused'|'unknown', data: array<string, mixed>, message: string}
+     */
+    public function initiateTransfer(string $reference, string $amount, string $recipientCode, string $reason): array
+    {
+        try {
+            $response = $this->transferClient()->post($this->baseUrl().'/transfer', [
+                'source' => 'balance',
+                'amount' => self::toSubunit($amount),
+                'currency' => 'NGN',
+                'recipient' => $recipientCode,
+                'reference' => $reference,
+                'reason' => $reason,
+            ]);
+        } catch (ConnectionException) {
+            return ['outcome' => 'unknown', 'data' => [], 'message' => 'The payment gateway did not respond.'];
+        }
+
+        $message = (string) $response->json('message');
+        $data = $response->json('data');
+        $data = is_array($data) ? $data : [];
+
+        if ($response->successful() && $response->json('status') === true) {
+            return ['outcome' => 'accepted', 'data' => $data, 'message' => $message];
+        }
+
+        $refused = $response->clientError() || ($response->successful() && $response->json('status') === false);
+
+        return ['outcome' => $refused ? 'refused' : 'unknown', 'data' => $data, 'message' => $message];
+    }
+
+    /**
+     * Ask Paystack what happened to a transfer.
+     *
+     * @return array<string, mixed>|null  null when Paystack has no transfer with this reference
+     *
+     * @throws PaymentVerificationFailedException when the answer cannot be obtained
+     */
+    public function verifyTransfer(string $reference): ?array
+    {
+        try {
+            $response = $this->transferClient()->get($this->baseUrl().'/transfer/verify/'.rawurlencode($reference));
+        } catch (ConnectionException) {
+            throw new PaymentVerificationFailedException('The payment gateway is currently unreachable. Please try again.');
+        }
+
+        $message = (string) $response->json('message');
+
+        if ($response->status() === 404
+            || ($response->clientError() && str_contains(strtolower($message), 'not found'))) {
+            return null;
+        }
+
+        if (! $response->successful() || $response->json('status') !== true) {
+            throw new PaymentVerificationFailedException($message ?: 'The transfer could not be verified.');
         }
 
         return $this->data($response->json('data'), initialization: false);
@@ -187,7 +305,8 @@ final class PaystackService
 
     public function shouldVerifyAccounts(): bool
     {
-        return (bool) config('services.paystack.verify_accounts', true);
+        // Mock account names must never reach production, where money is sent to them
+        return app()->isProduction() || (bool) config('services.paystack.verify_accounts', true);
     }
 
     /**
@@ -210,6 +329,14 @@ final class PaystackService
         }
 
         return $data;
+    }
+
+    private function transferClient(): PendingRequest
+    {
+        return Http::withToken($this->secretKey())
+            ->acceptJson()
+            ->connectTimeout(10)
+            ->timeout(30);
     }
 
     private function secretKey(): string

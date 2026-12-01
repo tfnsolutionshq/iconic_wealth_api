@@ -134,6 +134,15 @@ final class TransitionInterestConfigAction
         );
 
         DB::transaction(function () use ($interestConfig, $entries, $actor): void {
+            // Re-checked under a lock so two requests cannot both create a batch
+            InterestConfig::query()->lockForUpdate()->findOrFail($interestConfig->getKey());
+
+            abort_if(
+                $interestConfig->payouts()->lockForUpdate()->exists(),
+                Response::HTTP_UNPROCESSABLE_ENTITY,
+                'Payout batch has already been created for this configuration.'
+            );
+
             foreach ($entries as $entry) {
                 $account = $entry->member->payoutBankAccount;
                 $snapshot = $account

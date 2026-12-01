@@ -18,6 +18,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Carbon;
 use Laravel\Sanctum\HasApiTokens;
 use Spatie\Permission\Traits\HasRoles;
 
@@ -83,6 +84,7 @@ class User extends Authenticatable
             'rejected_at' => 'datetime',
             'suspended_at' => 'datetime',
             'last_login_at' => 'datetime',
+            'security_changed_at' => 'datetime',
             'password' => 'hashed',
         ];
     }
@@ -174,6 +176,23 @@ class User extends Authenticatable
     public function payoutBankAccountChangeRequests(): HasMany
     {
         return $this->hasMany(PayoutBankAccountChangeRequest::class);
+    }
+
+    /**
+     * Records a change to how the account is accessed or where its money goes,
+     * which pauses withdrawals for a while.
+     */
+    public function markSecurityChange(): void
+    {
+        $this->forceFill(['security_changed_at' => now()])->save();
+    }
+
+    public function securityHoldEndsAt(): ?Carbon
+    {
+        $hours = (int) config('iconic.withdrawals.security_hold_hours', 48);
+        $endsAt = $this->security_changed_at?->copy()->addHours($hours);
+
+        return $endsAt !== null && $endsAt->isFuture() ? $endsAt : null;
     }
 
     public function isMember(): bool

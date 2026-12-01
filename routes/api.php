@@ -34,6 +34,7 @@ use App\Http\Controllers\Api\V1\Profile\ProfileController;
 use App\Http\Controllers\Api\V1\Savings\SavingsAccountController;
 use App\Http\Controllers\Api\V1\Savings\SavingsSettingsController;
 use App\Http\Controllers\Api\V1\Wallet\WalletController;
+use App\Http\Controllers\Api\V1\Wallet\WithdrawalController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function (): void {
@@ -102,7 +103,14 @@ Route::prefix('v1')->group(function (): void {
             Route::post('fund/{reference}/verify', [WalletController::class, 'verify'])
                 ->where('reference', '[A-Za-z0-9\-]+')
                 ->name('wallet.fund.verify');
-            Route::post('withdraw', [WalletController::class, 'withdraw'])->name('wallet.withdraw');
+            // The third throttle argument gives each action its own counter
+            Route::post('withdraw', [WithdrawalController::class, 'store'])
+                ->middleware('throttle:10,1,withdraw')
+                ->name('wallet.withdraw');
+            Route::get('withdrawals', [WithdrawalController::class, 'index'])->name('wallet.withdrawals.index');
+            Route::post('withdrawals/{withdrawal}/cancel', [WithdrawalController::class, 'cancel'])
+                ->middleware('throttle:10,1,withdraw-cancel')
+                ->name('wallet.withdrawals.cancel');
             Route::get('transactions', [WalletController::class, 'transactions'])->name('wallet.transactions.index');
         });
 
@@ -110,9 +118,13 @@ Route::prefix('v1')->group(function (): void {
             Route::get('/', [PayoutAccountController::class, 'show'])->name('payout-account.show');
             Route::get('banks', [PayoutAccountController::class, 'banks'])->name('payout-account.banks');
             Route::post('verify', [PayoutAccountController::class, 'verify'])->name('payout-account.verify');
-            Route::post('/', [PayoutAccountController::class, 'setup'])->name('payout-account.setup');
+            Route::post('/', [PayoutAccountController::class, 'setup'])
+                ->middleware('throttle:10,1,payout-account-setup')
+                ->name('payout-account.setup');
             Route::get('change-requests', [PayoutAccountController::class, 'changeRequests'])->name('payout-account.change-requests.index');
-            Route::post('change-requests', [PayoutAccountController::class, 'requestChange'])->name('payout-account.change-requests.store');
+            Route::post('change-requests', [PayoutAccountController::class, 'requestChange'])
+                ->middleware('throttle:10,1,payout-account-change')
+                ->name('payout-account.change-requests.store');
         });
     });
 
@@ -156,8 +168,22 @@ Route::prefix('v1')->group(function (): void {
 
             Route::prefix('wallet-withdrawals')->group(function (): void {
                 Route::get('/', [WalletWithdrawalController::class, 'index'])->name('admin.wallet-withdrawals.index');
-                Route::post('{withdrawal}/approve', [WalletWithdrawalController::class, 'approve'])->name('admin.wallet-withdrawals.approve');
-                Route::post('{withdrawal}/reject', [WalletWithdrawalController::class, 'reject'])->name('admin.wallet-withdrawals.reject');
+                Route::get('{withdrawal}', [WalletWithdrawalController::class, 'show'])->name('admin.wallet-withdrawals.show');
+                Route::post('{withdrawal}/approve', [WalletWithdrawalController::class, 'approve'])
+                    ->middleware('throttle:30,1,withdrawal-review')
+                    ->name('admin.wallet-withdrawals.approve');
+                Route::post('{withdrawal}/reject', [WalletWithdrawalController::class, 'reject'])
+                    ->middleware('throttle:30,1,withdrawal-review')
+                    ->name('admin.wallet-withdrawals.reject');
+                Route::post('{withdrawal}/release-code', [WalletWithdrawalController::class, 'releaseCode'])
+                    ->middleware('throttle:6,1,withdrawal-release-code')
+                    ->name('admin.wallet-withdrawals.release-code');
+                Route::post('{withdrawal}/release', [WalletWithdrawalController::class, 'release'])
+                    ->middleware('throttle:10,1,withdrawal-release')
+                    ->name('admin.wallet-withdrawals.release');
+                Route::post('{withdrawal}/verify', [WalletWithdrawalController::class, 'verify'])
+                    ->middleware('throttle:30,1,withdrawal-verify')
+                    ->name('admin.wallet-withdrawals.verify');
             });
 
             Route::get('members', [MemberController::class, 'index'])->name('admin.members.index');

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Actions\Wallet;
 
 use App\Enums\WalletTransactionStatus;
+use App\Enums\WalletTransactionType;
 use App\Exceptions\SavingsContributionNotFoundException;
 use App\Models\User;
 use App\Models\WalletTransaction;
@@ -25,6 +26,7 @@ final class VerifyWalletFundingAction
         $transaction = WalletTransaction::query()
             ->where('member_id', $member->getKey())
             ->where('reference', $reference)
+            ->where('type', WalletTransactionType::TOPUP->value)
             ->first();
 
         if ($transaction === null) {
@@ -40,7 +42,7 @@ final class VerifyWalletFundingAction
         $gatewayReference = isset($data['reference']) ? (string) $data['reference'] : null;
 
         if ($state === 'success') {
-            return $this->confirm->confirm($transaction, $gatewayReference);
+            return $this->confirm->confirm($transaction, $data);
         }
 
         if (in_array($state, self::FAILURE_STATES, true)) {

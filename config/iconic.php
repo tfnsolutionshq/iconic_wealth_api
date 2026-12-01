@@ -52,6 +52,15 @@ return [
         'default_minimum_amount' => env('SAVINGS_DEFAULT_MINIMUM_AMOUNT', '10000.00'),
     ],
 
+    'withdrawals' => [
+        // The platform pays the transfer fee, so very small withdrawals are refused
+        'min_amount' => env('WITHDRAWAL_MIN_AMOUNT', '1000'),
+        // Pause after a bank, email, phone or password change
+        'security_hold_hours' => (int) env('WITHDRAWAL_SECURITY_HOLD_HOURS', 48),
+        // How long Paystack may take to know a transfer before it counts as never sent
+        'not_found_grace_minutes' => 30,
+    ],
+
     'super_admin' => [
         'first_name' => env('SUPER_ADMIN_FIRST_NAME', 'Super'),
         'last_name' => env('SUPER_ADMIN_LAST_NAME', 'Admin'),

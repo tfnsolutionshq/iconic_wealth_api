@@ -7,6 +7,7 @@ namespace App\Http\Requests\Admin;
 use App\Rules\NigerianPhoneNumber;
 use App\Services\PhoneNumberNormalizer;
 use App\Support\Permissions;
+use App\Support\Roles;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -14,7 +15,30 @@ class UpdateMemberRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return $this->user()?->can(Permissions::MEMBERS_UPDATE) ?? false;
+        $user = $this->user();
+
+        if (! ($user?->can(Permissions::MEMBERS_UPDATE) ?? false)) {
+            return false;
+        }
+
+        // How a member signs in and where their money goes may only be changed by a super administrator
+        return $user->hasRole(Roles::SUPER_ADMIN) || ! $this->changesProtectedDetails();
+    }
+
+    /**
+     * Resending a value that has not changed is allowed, so that a form which
+     * submits every field keeps working. Input is already normalised here.
+     */
+    private function changesProtectedDetails(): bool
+    {
+        if ($this->hasAny(['bank_code', 'account_number'])) {
+            return true;
+        }
+
+        $member = $this->route('member');
+
+        return ($this->has('email') && $this->input('email') !== strtolower((string) $member->email))
+            || ($this->has('phone') && $this->input('phone') !== $member->phone);
     }
 
     /**

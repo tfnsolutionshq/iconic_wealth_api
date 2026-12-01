@@ -74,6 +74,9 @@ final class Permissions
 
     public const WALLET_MANAGE_WITHDRAWALS = 'wallet:manage-withdrawals';
 
+    /** Sending the money. Held by super administrators only. */
+    public const WALLET_RELEASE_WITHDRAWALS = 'wallet:release-withdrawals';
+
     public const SAVINGS_VIEW_ANY = 'savings:view-any';
 
     public const TRANSACTIONS_VIEW_ANY = 'transactions:view-any';
@@ -144,6 +147,7 @@ final class Permissions
             ...self::payoutAccountManagement(),
             ...self::memberWallet(),
             self::WALLET_MANAGE_WITHDRAWALS,
+            self::WALLET_RELEASE_WITHDRAWALS,
             self::SAVINGS_VIEW_ANY,
             self::TRANSACTIONS_VIEW_ANY,
             self::ROLES_MANAGE_PERMISSIONS,

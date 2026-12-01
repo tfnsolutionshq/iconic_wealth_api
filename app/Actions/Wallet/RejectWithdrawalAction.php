@@ -4,65 +4,70 @@ declare(strict_types=1);
 
 namespace App\Actions\Wallet;
 
-use App\Enums\WalletTransactionStatus;
-use App\Exceptions\InvalidWalletTransactionStatusException;
+use App\Enums\WithdrawalStatus;
+use App\Exceptions\WithdrawalException;
 use App\Models\User;
-use App\Models\WalletTransaction;
-use App\Services\AuditLogger;
-use App\Services\InAppNotifier;
+use App\Models\WithdrawalRequest;
+use App\Services\PaystackService;
+use App\Services\WithdrawalAudit;
+use App\Services\WithdrawalNotifier;
+use App\Services\WithdrawalSettlement;
 use Illuminate\Support\Facades\DB;
 
 final class RejectWithdrawalAction
 {
     public function __construct(
-        private readonly AuditLogger $auditLogger,
-        private readonly InAppNotifier $notifier,
+        private readonly PaystackService $paystack,
+        private readonly ApplyTransferStatusAction $applyStatus,
+        private readonly WithdrawalSettlement $settlement,
+        private readonly WithdrawalAudit $audit,
+        private readonly WithdrawalNotifier $notifier,
     ) {
     }
 
-    public function execute(User $admin, WalletTransaction $transaction, ?string $reason = null): WalletTransaction
+    public function execute(User $admin, WithdrawalRequest $withdrawal, ?string $reason = null): WithdrawalRequest
     {
-        if ($transaction->status !== WalletTransactionStatus::PENDING) {
-            throw new InvalidWalletTransactionStatusException($transaction->status->value);
+        $withdrawal = WithdrawalRequest::query()->findOrFail($withdrawal->getKey());
+
+        // A release was attempted before: refunding is only safe if Paystack never got it
+        if ($withdrawal->status === WithdrawalStatus::APPROVED
+            && $withdrawal->transfer_reference !== null
+            && $this->paystack->verifyTransfer($withdrawal->transfer_reference) !== null) {
+            $this->applyStatus->execute($withdrawal, 'reject');
+
+            throw WithdrawalException::transferExists();
         }
 
-        return DB::transaction(function () use ($admin, $transaction, $reason): WalletTransaction {
-            $transaction = WalletTransaction::query()->lockForUpdate()->findOrFail($transaction->getKey());
+        $withdrawal = DB::transaction(function () use ($admin, $withdrawal, $reason): WithdrawalRequest {
+            $withdrawal = WithdrawalRequest::query()->lockForUpdate()->findOrFail($withdrawal->getKey());
 
-            if ($transaction->status !== WalletTransactionStatus::PENDING) {
-                throw new InvalidWalletTransactionStatusException($transaction->status->value);
+            if (! in_array($withdrawal->status, [WithdrawalStatus::REQUESTED, WithdrawalStatus::APPROVED], true)) {
+                throw WithdrawalException::invalidStatus($withdrawal->status->value);
             }
 
-            $transaction->forceFill([
-                'status' => WalletTransactionStatus::FAILED,
-                'note' => $reason ?? $transaction->note,
-            ])->save();
+            if ($withdrawal->member_id === $admin->getKey()) {
+                throw WithdrawalException::sameApprover();
+            }
 
-            $this->auditLogger->log($admin, 'wallet.withdrawal.rejected', $transaction, [
-                'reference' => $transaction->reference,
-                'amount' => $transaction->amount,
-                'member_id' => $transaction->member_id,
-                'reason' => $reason,
+            $this->settlement->refund($withdrawal, WithdrawalStatus::REJECTED, [
+                'rejection_reason' => $reason,
+                'reviewed_by_id' => $withdrawal->reviewed_by_id ?? $admin->getKey(),
+                'reviewed_at' => $withdrawal->reviewed_at ?? now(),
             ]);
 
-            if ($transaction->member !== null) {
-                $formatted = InAppNotifier::formatNaira((string) $transaction->amount);
-                $suffix = $reason ? " Reason: {$reason}" : '';
-                $this->notifier->notify(
-                    recipient: $transaction->member,
-                    event: 'withdrawal_rejected',
-                    category: 'wallet',
-                    title: 'Withdrawal rejected',
-                    message: "Your withdrawal request for {$formatted} was rejected.{$suffix}",
-                    data: [
-                        'reference' => $transaction->reference,
-                        'amount' => (string) $transaction->amount,
-                        'reason' => $reason,
-                    ],
-                );
-            }
+            $this->audit->log($admin, 'rejected', $withdrawal, ['reason' => $reason]);
 
-            return $transaction;
+            return $withdrawal;
         });
+
+        $suffix = $reason ? " Reason: {$reason}" : '';
+        $this->notifier->member(
+            $withdrawal,
+            'withdrawal_rejected',
+            'Withdrawal rejected',
+            "Your withdrawal request for {$this->notifier->amount($withdrawal)} was rejected and the money is back in your wallet.{$suffix}",
+        );
+
+        return $withdrawal;
     }
 }

@@ -40,6 +40,7 @@ final class ResetPasswordAction
     {
         DB::transaction(function () use ($user, $password): void {
             $user->forceFill(['password' => $password])->save();
+            $user->markSecurityChange();
 
             // The account may have been compromised, so every existing session
             // is invalidated and the member must sign in again.

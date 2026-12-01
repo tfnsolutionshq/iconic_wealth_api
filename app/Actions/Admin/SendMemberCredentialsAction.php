@@ -63,6 +63,7 @@ final class SendMemberCredentialsAction
             if (! $isInvite) {
                 $member->forceFill(['password' => Str::password(40)])->save();
                 $member->tokens()->delete();
+                $member->markSecurityChange();
             }
 
             $url = $this->resetUrl->for(Password::broker()->createToken($member), (string) $member->email);

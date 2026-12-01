@@ -31,6 +31,10 @@ final class AssignStaffRoleAction
             throw new RoleAssignmentException('You cannot change your own role.');
         }
 
+        if ($staff->hasRole(Roles::SUPER_ADMIN) && ! $actor->hasRole(Roles::SUPER_ADMIN)) {
+            throw new RoleAssignmentException('Only a super administrator can change the role of a super administrator.');
+        }
+
         $role = $this->resolveRole($roleName);
 
         if ($role->name === Roles::SUPER_ADMIN && ! $actor->hasRole(Roles::SUPER_ADMIN)) {

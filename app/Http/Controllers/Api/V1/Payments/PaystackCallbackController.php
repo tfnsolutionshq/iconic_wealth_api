@@ -9,6 +9,7 @@ use App\Actions\Wallet\ConfirmWalletFundingAction;
 use App\Enums\SavingsContributionStatus;
 use App\Enums\WalletTransactionStatus;
 use App\Enums\WalletTransactionType;
+use App\Exceptions\WalletFundingMismatchException;
 use App\Http\Controllers\Controller;
 use App\Models\SavingsContribution;
 use App\Models\WalletTransaction;
@@ -105,8 +106,10 @@ class PaystackCallbackController extends Controller
 
         if ($pendingWalletTx && $walletTx !== null) {
             if ($state === 'success') {
-                if (is_numeric($paid) && (int) $paid === PaystackService::toSubunit((string) $walletTx->amount)) {
-                    $confirmWallet->confirm($walletTx, $gatewayReference, 'callback');
+                try {
+                    $confirmWallet->confirm($walletTx, $transaction, 'callback');
+                } catch (WalletFundingMismatchException) {
+                    // Recorded in the audit log; the member is still redirected back
                 }
             } elseif (in_array($state, self::FAILURE_STATES, true)) {
                 $confirmWallet->fail($walletTx, $gatewayReference, 'callback');

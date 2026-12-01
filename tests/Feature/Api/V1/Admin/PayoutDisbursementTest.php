@@ -11,6 +11,7 @@ use App\Enums\WalletTransactionType;
 use App\Models\InterestConfig;
 use App\Models\InterestEntry;
 use App\Models\InterestPayout;
+use App\Models\PayoutBankAccount;
 use App\Models\User;
 use App\Models\Wallet;
 use App\Models\WalletTransaction;
@@ -202,6 +203,8 @@ class PayoutDisbursementTest extends TestCase
             ->getJson('/api/v1/activity?filter=payouts')
             ->assertOk()
             ->assertJsonPath('meta.total', 1);
+
+        PayoutBankAccount::factory()->create(['user_id' => $member->id]);
 
         $this->actingAs($member)
             ->postJson('/api/v1/wallet/withdraw', ['amount' => 100000])

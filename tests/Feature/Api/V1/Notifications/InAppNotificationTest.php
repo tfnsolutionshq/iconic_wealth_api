@@ -9,6 +9,7 @@ use App\Enums\NotificationEvent;
 use App\Enums\SavingsMonthStatus;
 use App\Models\InAppNotification;
 use App\Models\NotificationSetting;
+use App\Models\PayoutBankAccount;
 use App\Models\SavingsContribution;
 use App\Models\SavingsCycle;
 use App\Models\User;
@@ -317,6 +318,7 @@ class InAppNotificationTest extends TestCase
 
         // Request withdrawal triggers wallet notification
         $member->wallet()->create(['balance' => '50000.00']);
+        PayoutBankAccount::factory()->create(['user_id' => $member->id]);
         $this->actingAs($member)
             ->postJson('/api/v1/wallet/withdraw', ['amount' => 10000])
             ->assertStatus(201);

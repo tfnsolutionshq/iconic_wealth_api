@@ -12,10 +12,9 @@ use App\Enums\WalletTransactionType;
 use App\Models\InterestConfig;
 use App\Models\InterestPayout;
 use App\Models\User;
-use App\Models\Wallet;
-use App\Models\WalletTransaction;
 use App\Services\AuditLogger;
 use App\Services\InAppNotifier;
+use App\Services\WalletLedger;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpFoundation\Response;
@@ -32,6 +31,7 @@ final class DisbursePayoutsToWalletAction
     public function __construct(
         private readonly AuditLogger $auditLogger,
         private readonly InAppNotifier $notifier,
+        private readonly WalletLedger $ledger,
     ) {
     }
 
@@ -93,23 +93,14 @@ final class DisbursePayoutsToWalletAction
         if (bccomp($amount, '0', 2) > 0) {
             $reference = 'IWH-PAY-'.strtoupper(str_replace('-', '', (string) $payout->getKey()));
 
-            $wallet = Wallet::query()
-                ->lockForUpdate()
-                ->firstOrCreate(['member_id' => $payout->member_id], ['balance' => '0.00']);
+            $wallet = $this->ledger->lockWallet((string) $payout->member_id);
 
-            WalletTransaction::query()->create([
-                'wallet_id' => $wallet->getKey(),
-                'member_id' => $payout->member_id,
+            $this->ledger->record($wallet, WalletTransactionType::PAYOUT, $amount, WalletTransactionStatus::COMPLETED, [
                 'reference' => $reference,
-                'type' => WalletTransactionType::PAYOUT,
-                'amount' => $amount,
-                'status' => WalletTransactionStatus::COMPLETED,
                 'channel' => 'payout',
                 'note' => "{$config->year} {$this->describe($payout)} payout",
                 'completed_at' => now(),
             ]);
-
-            $wallet->credit($amount);
         }
 
         $payout->update([

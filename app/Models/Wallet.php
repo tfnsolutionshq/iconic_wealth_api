@@ -58,8 +58,4 @@ class Wallet extends Model
         );
     }
 
-    public function credit(string $amount): void
-    {
-        $this->increment('balance', $amount);
-    }
 }

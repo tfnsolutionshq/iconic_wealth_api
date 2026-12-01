@@ -83,7 +83,8 @@ class UpdateMemberTest extends TestCase
         ]);
         $oldPhone = $member->phone;
 
-        $this->actingAsRole(Roles::ADMIN)
+        // Bank details are included, so this needs a super administrator
+        $this->actingAsRole(Roles::SUPER_ADMIN)
             ->patchJson($this->url($member), [
                 'reason' => 'Member called support',
                 'dob' => '1988-04-14',
@@ -105,6 +106,8 @@ class UpdateMemberTest extends TestCase
             ->assertJsonPath('data.payout_account.account_number_last_four', '6789');
 
         $this->assertSame('0123456789', $member->payoutBankAccount()->value('account_number'));
+        $this->assertNotNull($member->payoutBankAccount()->value('set_by_id'));
+        $this->assertNotNull($member->fresh()->securityHoldEndsAt());
         $this->assertSame('25000.00', $member->savingsMonths()->firstOrFail()->target_amount);
         $this->assertSame(PayoutAccountChangeStatus::REJECTED, $pending->fresh()->status);
 
@@ -145,7 +148,7 @@ class UpdateMemberTest extends TestCase
         $member = $this->member();
         $other = User::factory()->member()->create(['email' => 'taken@example.com']);
 
-        $this->actingAsRole(Roles::ADMIN)
+        $this->actingAsRole(Roles::SUPER_ADMIN)
             ->patchJson($this->url($member), ['residential_address' => '1 New Street'])
             ->assertStatus(422)
             ->assertJsonValidationErrors('reason');
@@ -173,6 +176,55 @@ class UpdateMemberTest extends TestCase
             $this->getJson('/api/v1/admin/banks')->assertForbidden();
             $this->app['auth']->forgetGuards();
         }
+    }
+
+    public function test_an_admin_cannot_change_how_a_member_signs_in(): void
+    {
+        $member = $this->member();
+        $phone = $member->phone;
+
+        $this->actingAsRole(Roles::ADMIN)
+            ->patchJson($this->url($member), ['reason' => 'Fix', 'email' => 'attacker@example.com'])
+            ->assertForbidden();
+        $this->patchJson($this->url($member), ['reason' => 'Fix', 'phone' => '0803 555 4412'])
+            ->assertForbidden();
+
+        $this->assertSame('old@example.com', $member->fresh()->email);
+        $this->assertSame($phone, $member->fresh()->phone);
+
+        // Sending the current values back with another change is fine
+        $this->patchJson($this->url($member), [
+            'reason' => 'Address correction',
+            'email' => 'OLD@example.com',
+            'phone' => $phone,
+            'residential_address' => '1 New Street',
+        ])->assertOk();
+    }
+
+    public function test_an_admin_cannot_change_where_a_member_is_paid(): void
+    {
+        $member = $this->member();
+        PayoutBankAccount::factory()->create(['user_id' => $member->id, 'account_number' => '1111111111']);
+
+        $this->actingAsRole(Roles::ADMIN)
+            ->patchJson($this->url($member), ['reason' => 'Fix', 'account_number' => '2222222222'])
+            ->assertForbidden();
+        $this->patchJson($this->url($member), ['reason' => 'Fix', 'bank_code' => '044'])
+            ->assertForbidden();
+
+        $this->assertSame('1111111111', $member->payoutBankAccount()->value('account_number'));
+    }
+
+    public function test_an_admin_cannot_change_the_role_of_a_super_administrator(): void
+    {
+        $superAdmin = User::factory()->staff()->create();
+        $superAdmin->assignRole(Roles::SUPER_ADMIN);
+
+        $this->actingAsRole(Roles::ADMIN)
+            ->patchJson("/api/v1/admin/staff/{$superAdmin->id}/role", ['role' => Roles::SUPPORT])
+            ->assertForbidden();
+
+        $this->assertTrue($superAdmin->fresh()->hasRole(Roles::SUPER_ADMIN));
     }
 
     public function test_admin_can_search_the_bank_list(): void

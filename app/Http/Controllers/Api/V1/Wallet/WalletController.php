@@ -5,14 +5,12 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Api\V1\Wallet;
 
 use App\Actions\Wallet\FundWalletAction;
-use App\Actions\Wallet\RequestWithdrawalAction;
 use App\Actions\Wallet\VerifyWalletFundingAction;
 use App\Enums\WalletTransactionStatus;
 use App\Enums\WalletTransactionType;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Wallet\FundWalletRequest;
 use App\Http\Requests\Wallet\ListWalletTransactionsRequest;
-use App\Http\Requests\Wallet\RequestWithdrawalRequest;
 use App\Http\Requests\Wallet\VerifyWalletFundingRequest;
 use App\Http\Resources\WalletTransactionResource;
 use App\Models\User;
@@ -84,24 +82,6 @@ class WalletController extends Controller
         );
     }
 
-    public function withdraw(RequestWithdrawalRequest $request, RequestWithdrawalAction $action): JsonResponse
-    {
-        /** @var User $member */
-        $member = $request->user();
-
-        $transaction = $action->execute(
-            $member,
-            (string) $request->validated('amount'),
-            $request->validated('note'),
-        );
-
-        return $this->successResponse(
-            data: (new WalletTransactionResource($transaction))->resolve(),
-            message: 'Withdrawal request submitted. It will be processed once approved by an admin.',
-            code: Response::HTTP_CREATED,
-        );
-    }
-
     public function transactions(ListWalletTransactionsRequest $request): JsonResponse
     {
         /** @var User $member */
@@ -113,6 +93,7 @@ class WalletController extends Controller
             ->when($filter === 'money_in', fn (Builder $q) => $q->whereIn('type', [
                 WalletTransactionType::TOPUP->value,
                 WalletTransactionType::PAYOUT->value,
+                WalletTransactionType::REVERSAL->value,
             ]))
             ->when($filter === 'money_out', fn (Builder $q) => $q->where('type', WalletTransactionType::WITHDRAWAL->value))
             ->when($filter === 'pending', fn (Builder $q) => $q->where('status', WalletTransactionStatus::PENDING->value))

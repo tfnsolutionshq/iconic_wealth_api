@@ -17,7 +17,8 @@ class FundWalletRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'amount' => ['required', 'numeric', 'gt:0', 'max:1000000000'],
+            // Plain decimals only: no exponents, and never more than two places
+            'amount' => ['required', 'regex:/^\d{1,12}(\.\d{1,2})?$/', 'numeric', 'gt:0', 'max:1000000000'],
         ];
     }
 }

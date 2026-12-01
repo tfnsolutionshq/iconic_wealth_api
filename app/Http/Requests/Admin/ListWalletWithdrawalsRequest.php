@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace App\Http\Requests\Admin;
 
-use App\Enums\WalletTransactionStatus;
+use App\Enums\WithdrawalStatus;
+use Illuminate\Validation\Rule;
 use App\Support\Permissions;
 use Illuminate\Foundation\Http\FormRequest;
-use Illuminate\Validation\Rule;
 
 class ListWalletWithdrawalsRequest extends FormRequest
 {
@@ -22,7 +22,9 @@ class ListWalletWithdrawalsRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'status' => ['nullable', 'string', Rule::in(['all', ...array_column(WalletTransactionStatus::cases(), 'value')])],
+            // "open" (the default) is everything still holding the money of a member
+            'status' => ['nullable', 'string', Rule::in(['all', 'open', ...array_column(WithdrawalStatus::cases(), 'value')])],
+            'needs_attention' => ['nullable', 'boolean'],
             'search' => ['nullable', 'string', 'max:100'],
             'from' => ['nullable', 'date'],
             'to' => ['nullable', 'date', 'after_or_equal:from'],

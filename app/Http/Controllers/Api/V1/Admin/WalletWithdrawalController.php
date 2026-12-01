@@ -4,51 +4,59 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Api\V1\Admin;
 
+use App\Actions\Wallet\ApplyTransferStatusAction;
 use App\Actions\Wallet\ApproveWithdrawalAction;
 use App\Actions\Wallet\RejectWithdrawalAction;
-use App\Enums\WalletTransactionType;
+use App\Actions\Wallet\ReleaseWithdrawalAction;
+use App\Actions\Wallet\SendReleaseCodeAction;
+use App\Enums\WithdrawalStatus;
+use App\Exceptions\WithdrawalException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\ListWalletWithdrawalsRequest;
+use App\Http\Requests\Admin\ManageWithdrawalRequest;
+use App\Http\Requests\Admin\RejectWithdrawalRequest;
+use App\Http\Requests\Admin\ReleaseWithdrawalRequest;
+use App\Http\Requests\Admin\SendReleaseCodeRequest;
 use App\Http\Resources\Admin\WalletWithdrawalResource;
-use App\Models\WalletTransaction;
-use App\Support\Permissions;
+use App\Models\WithdrawalRequest;
 use App\Traits\ApiResponse;
-use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Request;
 
 class WalletWithdrawalController extends Controller
 {
     use ApiResponse;
 
+    private const RELATIONS = ['member', 'walletTransaction', 'reviewedBy', 'releasedBy'];
+
     public function index(ListWalletWithdrawalsRequest $request): JsonResponse
     {
         $validated = $request->validated();
-        $status = $validated['status'] ?? 'pending';
+        $status = $validated['status'] ?? 'open';
         $search = trim((string) ($validated['search'] ?? ''));
 
-        $withdrawals = WalletTransaction::query()
-            ->with('member.payoutBankAccount')
-            ->where('type', WalletTransactionType::WITHDRAWAL->value)
-            ->when($status !== 'all', fn (Builder $q) => $q->where('status', $status))
+        $withdrawals = WithdrawalRequest::query()
+            ->with(self::RELATIONS)
+            ->when($status === 'open', fn (Builder $q) => $q->whereIn('status', array_column(WithdrawalStatus::open(), 'value')))
+            ->when(! in_array($status, ['all', 'open'], true), fn (Builder $q) => $q->where('status', $status))
+            ->when(isset($validated['needs_attention']), fn (Builder $q) => $q->where('needs_attention', $request->boolean('needs_attention')))
             ->when(isset($validated['from']), fn (Builder $q) => $q->whereDate('created_at', '>=', $validated['from']))
             ->when(isset($validated['to']), fn (Builder $q) => $q->whereDate('created_at', '<=', $validated['to']))
             ->when($search !== '', function (Builder $q) use ($search): void {
                 $like = '%'.$search.'%';
 
                 $q->where(fn (Builder $q) => $q
-                    ->where('reference', 'like', $like)
+                    ->where('transfer_reference', 'like', $like)
+                    ->orWhere('account_number', 'like', $like)
+                    ->orWhere('account_name', 'like', $like)
+                    ->orWhere('bank_name', 'like', $like)
+                    ->orWhereHas('walletTransaction', fn (Builder $t) => $t->where('reference', 'like', $like))
                     ->orWhereHas('member', fn (Builder $m) => $m
                         ->where('first_name', 'like', $like)
                         ->orWhere('last_name', 'like', $like)
                         ->orWhere('member_id', 'like', $like)
                         ->orWhere('email', 'like', $like)
-                        ->orWhere('phone', 'like', $like))
-                    ->orWhereHas('member.payoutBankAccount', fn (Builder $a) => $a
-                        ->where('account_number', 'like', $like)
-                        ->orWhere('account_name', 'like', $like)
-                        ->orWhere('bank_name', 'like', $like)));
+                        ->orWhere('phone', 'like', $like)));
             })
             ->latest()
             ->paginate((int) ($validated['per_page'] ?? 15));
@@ -56,47 +64,86 @@ class WalletWithdrawalController extends Controller
         return $this->successResponse(
             data: WalletWithdrawalResource::collection($withdrawals->items())->resolve(),
             message: 'Withdrawal requests retrieved successfully.',
-            meta: $this->paginationMeta($withdrawals),
+            meta: [
+                'current_page' => $withdrawals->currentPage(),
+                'per_page' => $withdrawals->perPage(),
+                'last_page' => $withdrawals->lastPage(),
+                'total' => $withdrawals->total(),
+            ],
         );
     }
 
-    public function approve(Request $request, WalletTransaction $withdrawal, ApproveWithdrawalAction $action): JsonResponse
+    public function show(ManageWithdrawalRequest $request, WithdrawalRequest $withdrawal): JsonResponse
     {
-        $this->authorize(Permissions::WALLET_MANAGE_WITHDRAWALS);
+        return $this->respond($withdrawal, 'Withdrawal retrieved successfully.');
+    }
 
-        $transaction = $action->execute($request->user(), $withdrawal);
+    public function approve(
+        ManageWithdrawalRequest $request,
+        WithdrawalRequest $withdrawal,
+        ApproveWithdrawalAction $action
+    ): JsonResponse {
+        return $this->respond(
+            $action->execute($request->user(), $withdrawal),
+            'Withdrawal approved. A super administrator must now release it.',
+        );
+    }
+
+    public function reject(
+        RejectWithdrawalRequest $request,
+        WithdrawalRequest $withdrawal,
+        RejectWithdrawalAction $action
+    ): JsonResponse {
+        return $this->respond(
+            $action->execute($request->user(), $withdrawal, $request->validated('reason')),
+            'Withdrawal rejected.',
+        );
+    }
+
+    public function releaseCode(
+        SendReleaseCodeRequest $request,
+        WithdrawalRequest $withdrawal,
+        SendReleaseCodeAction $action
+    ): JsonResponse {
+        $expiresAt = $action->execute($request->user(), $withdrawal, (string) $request->validated('password'));
 
         return $this->successResponse(
-            data: (new WalletWithdrawalResource($transaction->load('member.payoutBankAccount')))->resolve(),
-            message: 'Withdrawal approved successfully.',
+            data: ['expires_at' => $expiresAt->toIso8601String()],
+            message: 'A release code has been sent to your email.',
         );
     }
 
-    public function reject(Request $request, WalletTransaction $withdrawal, RejectWithdrawalAction $action): JsonResponse
+    public function release(
+        ReleaseWithdrawalRequest $request,
+        WithdrawalRequest $withdrawal,
+        ReleaseWithdrawalAction $action
+    ): JsonResponse {
+        $withdrawal = $action->execute($request->user(), $withdrawal, (string) $request->validated('code'));
+
+        return $this->respond($withdrawal, match ($withdrawal->status) {
+            WithdrawalStatus::PAID => 'The transfer was successful.',
+            WithdrawalStatus::PROCESSING => 'The transfer is being processed. Its status will update once Paystack confirms it.',
+            default => 'The transfer was not completed.',
+        });
+    }
+
+    public function verify(
+        ManageWithdrawalRequest $request,
+        WithdrawalRequest $withdrawal,
+        ApplyTransferStatusAction $action
+    ): JsonResponse {
+        if ($withdrawal->transfer_reference === null) {
+            throw WithdrawalException::noTransfer();
+        }
+
+        return $this->respond($action->execute($withdrawal, 'admin'), 'Transfer status checked with Paystack.');
+    }
+
+    private function respond(WithdrawalRequest $withdrawal, string $message): JsonResponse
     {
-        $this->authorize(Permissions::WALLET_MANAGE_WITHDRAWALS);
-
-        $request->validate(['reason' => ['nullable', 'string', 'max:500']]);
-
-        $transaction = $action->execute($request->user(), $withdrawal, $request->input('reason'));
-
         return $this->successResponse(
-            data: (new WalletWithdrawalResource($transaction->load('member.payoutBankAccount')))->resolve(),
-            message: 'Withdrawal rejected.',
+            data: (new WalletWithdrawalResource($withdrawal->load(self::RELATIONS)))->resolve(),
+            message: $message,
         );
-    }
-
-    /**
-     * @param LengthAwarePaginator<int, mixed> $paginator
-     * @return array<string, int>
-     */
-    private function paginationMeta(LengthAwarePaginator $paginator): array
-    {
-        return [
-            'current_page' => $paginator->currentPage(),
-            'per_page' => $paginator->perPage(),
-            'last_page' => $paginator->lastPage(),
-            'total' => $paginator->total(),
-        ];
     }
 }

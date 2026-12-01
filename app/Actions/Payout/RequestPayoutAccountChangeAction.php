@@ -58,6 +58,14 @@ final class RequestPayoutAccountChangeAction
         $bankName = $this->paystack->findBankName($targetBankCode);
 
         return DB::transaction(function () use ($member, $currentAccount, $targetBankCode, $targetAccountNumber, $bankName, $resolved, $data): PayoutBankAccountChangeRequest {
+            // One bank operation per member at a time
+            User::query()->whereKey($member->getKey())->lockForUpdate()->firstOrFail();
+
+            // Checked again under the lock: the first check was only to avoid a needless gateway call
+            if ($member->payoutBankAccountChangeRequests()->pending()->exists()) {
+                throw new PendingPayoutAccountChangeRequestException();
+            }
+
             /** @var PayoutBankAccountChangeRequest $changeRequest */
             $changeRequest = $member->payoutBankAccountChangeRequests()->create([
                 'payout_bank_account_id' => $currentAccount->id,

@@ -5,13 +5,16 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Api\V1\Payments;
 
 use App\Actions\Savings\ConfirmSavingsContributionAction;
+use App\Actions\Wallet\ApplyTransferStatusAction;
 use App\Actions\Wallet\ConfirmWalletFundingAction;
 use App\Enums\SavingsContributionStatus;
 use App\Enums\WalletTransactionStatus;
 use App\Enums\WalletTransactionType;
+use App\Exceptions\WalletFundingMismatchException;
 use App\Http\Controllers\Controller;
 use App\Models\SavingsContribution;
 use App\Models\WalletTransaction;
+use App\Models\WithdrawalRequest;
 use App\Traits\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -25,8 +28,12 @@ class PaystackWebhookController extends Controller
 {
     use ApiResponse;
 
-    public function __invoke(Request $request, ConfirmSavingsContributionAction $action, ConfirmWalletFundingAction $walletAction): JsonResponse
-    {
+    public function __invoke(
+        Request $request,
+        ConfirmSavingsContributionAction $action,
+        ConfirmWalletFundingAction $walletAction,
+        ApplyTransferStatusAction $transferAction,
+    ): JsonResponse {
         $event = (string) $request->input('event');
         $data = $request->input('data');
         $data = is_array($data) ? $data : [];
@@ -50,7 +57,21 @@ class PaystackWebhookController extends Controller
                 ->first();
 
             if ($walletTx !== null && $walletTx->status === WalletTransactionStatus::PENDING) {
-                $walletAction->confirm($walletTx, $reference, 'webhook');
+                try {
+                    $walletAction->confirm($walletTx, $data, 'webhook');
+                } catch (WalletFundingMismatchException) {
+                    // Recorded in the audit log; a retry would not change the outcome
+                }
+            }
+        }
+
+        // The event only prompts a check with Paystack. If that check fails the
+        // error response makes Paystack deliver the event again.
+        if (str_starts_with($event, 'transfer.') && $reference !== null) {
+            $withdrawal = WithdrawalRequest::query()->where('transfer_reference', $reference)->first();
+
+            if ($withdrawal !== null) {
+                $transferAction->execute($withdrawal, 'webhook');
             }
         }
 

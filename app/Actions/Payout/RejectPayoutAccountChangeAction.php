@@ -10,6 +10,7 @@ use App\Models\PayoutBankAccountChangeRequest;
 use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\InAppNotifier;
+use Illuminate\Support\Facades\DB;
 
 final class RejectPayoutAccountChangeAction
 {
@@ -24,16 +25,24 @@ final class RejectPayoutAccountChangeAction
         PayoutBankAccountChangeRequest $changeRequest,
         string $reason
     ): PayoutBankAccountChangeRequest {
-        if (! $changeRequest->isPending()) {
-            throw new InvalidPayoutAccountChangeRequestStatusException($changeRequest->status->value);
-        }
+        $changeRequest = DB::transaction(function () use ($admin, $changeRequest, $reason): PayoutBankAccountChangeRequest {
+            // Same lock order as approval, so one request cannot be both approved and rejected
+            User::query()->whereKey($changeRequest->user_id)->lockForUpdate()->firstOrFail();
+            $changeRequest = PayoutBankAccountChangeRequest::query()->lockForUpdate()->findOrFail($changeRequest->getKey());
 
-        $changeRequest->forceFill([
-            'status' => PayoutAccountChangeStatus::REJECTED,
-            'reviewed_by_id' => $admin->id,
-            'reviewed_at' => now(),
-            'decision_reason' => $reason,
-        ])->save();
+            if (! $changeRequest->isPending()) {
+                throw new InvalidPayoutAccountChangeRequestStatusException($changeRequest->status->value);
+            }
+
+            $changeRequest->forceFill([
+                'status' => PayoutAccountChangeStatus::REJECTED,
+                'reviewed_by_id' => $admin->id,
+                'reviewed_at' => now(),
+                'decision_reason' => $reason,
+            ])->save();
+
+            return $changeRequest;
+        });
 
         $this->auditLogger->log($admin, 'payout_account.change_rejected', $changeRequest, [
             'member_id' => $changeRequest->user_id,
