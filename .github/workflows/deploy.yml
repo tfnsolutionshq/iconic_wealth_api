@@ -47,7 +47,9 @@ jobs:
       # 4. Prepare deployment archive
       - name: Prepare deployment package
         run: |
-          tar -czf deployment.tar.gz \
+          # The archive must be written outside the folder being archived,
+          # or tar fails with "file changed as we read it".
+          tar -czf "$RUNNER_TEMP/deployment.tar.gz" \
             --exclude=.git \
             --exclude=.env \
             --exclude=storage \
@@ -75,7 +77,7 @@ jobs:
           DREAMHOST_HOST: ${{ secrets.DREAMHOST_HOST }}
           DREAMHOST_USER: ${{ secrets.DREAMHOST_USER }}
         run: |
-          scp deployment.tar.gz \
+          scp "$RUNNER_TEMP/deployment.tar.gz" \
             "$DREAMHOST_USER@$DREAMHOST_HOST:/home/tfnsolutions/deployment.tar.gz"
 
       # 7. Deploy application
@@ -102,6 +104,10 @@ jobs:
 
             # Ensure Laravel cache directory exists.
             mkdir -p bootstrap/cache
+
+            # Remove cached files by hand first: a stale package list that still
+            # names dev packages would stop artisan itself from starting.
+            rm -f bootstrap/cache/*.php
 
             # Clear old Laravel caches.
             php artisan optimize:clear
