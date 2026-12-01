@@ -696,7 +696,7 @@ class InterestConfigTest extends TestCase
         $this->assertFalse(app(\App\Services\InAppNotifier::class)->isEmailEnabled(NotificationEvent::YEAR_END_ANNOUNCEMENT));
     }
 
-    public function test_can_delete_interest_config_in_any_status_including_with_payouts_and_blocks_unauthorized(): void
+    public function test_can_delete_interest_config_with_unpaid_payouts_and_blocks_unauthorized(): void
     {
         $admin = $this->superAdmin();
         $approver = $this->superAdmin();
@@ -723,12 +723,11 @@ class InterestConfigTest extends TestCase
         $this->actingAs($admin)->postJson(self::INTEREST_URL."/{$configId}/submit")->assertOk();
         $this->actingAs($approver)->postJson(self::INTEREST_URL."/{$configId}/approve")->assertOk();
         $this->actingAs($admin)->postJson(self::INTEREST_URL."/{$configId}/payouts")->assertCreated();
-        $this->actingAs($admin)->postJson(self::INTEREST_URL."/{$configId}/payouts/disburse")->assertOk();
 
         // Unauthorized -> 403
         $this->actingAs($staffWithoutPerm)->deleteJson(self::INTEREST_URL."/{$configId}")->assertForbidden();
 
-        // Deleting config in disbursing status (with existing payouts) succeeds and cleans up all child rows
+        // Deleting a config whose payouts are still unpaid succeeds and cleans up all child rows
         $this->actingAs($admin)
             ->deleteJson(self::INTEREST_URL."/{$configId}")
             ->assertOk()

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Actions\Admin\Interest;
 
 use App\Enums\InterestConfigStatus;
+use App\Enums\InterestPayoutStatus;
 use App\Models\InterestConfig;
 use App\Models\User;
 use App\Services\AuditLogger;
@@ -147,11 +148,21 @@ final class UpsertInterestConfigAction
     }
 
     /**
-     * Deletes an interest configuration in any status along with its payouts, entries, ranges, and member links.
+     * Deletes an interest configuration along with its payouts, entries, ranges, and member links.
+     * Once any payout has been paid it is kept, so the same year cannot be paid twice.
      */
     public function delete(User $actor, InterestConfig $interestConfig): void
     {
         DB::transaction(function () use ($actor, $interestConfig): void {
+            // Waits for a disbursement that is in progress
+            InterestConfig::query()->lockForUpdate()->findOrFail($interestConfig->getKey());
+
+            abort_if(
+                $interestConfig->payouts()->where('status', InterestPayoutStatus::PAID->value)->exists(),
+                Response::HTTP_UNPROCESSABLE_ENTITY,
+                'This configuration has already paid members and cannot be deleted.'
+            );
+
             $payload = [
                 'year'   => $interestConfig->year,
                 'status' => $interestConfig->status->value,

@@ -245,9 +245,6 @@ Route::prefix('v1')->group(function (): void {
                 Route::get('{interestConfig}/payouts', [InterestPayoutController::class, 'index'])->name('admin.interest.payouts.index');
                 Route::post('{interestConfig}/payouts', [InterestPayoutController::class, 'store'])->name('admin.interest.payouts.store');
                 Route::post('{interestConfig}/payouts/disburse', [InterestPayoutController::class, 'disburse'])->name('admin.interest.payouts.disburse');
-                Route::post('{interestConfig}/payouts/{payout}/retry', [InterestPayoutController::class, 'retry'])->name('admin.interest.payouts.retry');
-                Route::post('{interestConfig}/payouts/{payout}/mark-paid', [InterestPayoutController::class, 'markPaid'])->name('admin.interest.payouts.mark-paid');
-                Route::post('{interestConfig}/payouts/{payout}/mark-failed', [InterestPayoutController::class, 'markFailed'])->name('admin.interest.payouts.mark-failed');
                 Route::get('{interestConfig}/history', [InterestPayoutController::class, 'history'])->name('admin.interest.history');
             });
         });

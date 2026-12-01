@@ -100,7 +100,10 @@ class ActivityController extends Controller
         return $member->walletTransactions()
             ->when(
                 $filter === 'payouts',
-                fn (Builder $q) => $q->where('type', WalletTransactionType::WITHDRAWAL->value)
+                fn (Builder $q) => $q->whereIn('type', [
+                    WalletTransactionType::PAYOUT->value,
+                    WalletTransactionType::WITHDRAWAL->value,
+                ])
             )
             ->when(
                 $filter === 'pending',

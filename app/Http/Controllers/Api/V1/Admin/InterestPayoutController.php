@@ -4,13 +4,14 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Api\V1\Admin;
 
+use App\Actions\Admin\Interest\DisbursePayoutsToWalletAction;
 use App\Actions\Admin\Interest\TransitionInterestConfigAction;
 use App\Enums\InterestConfigStatus;
 use App\Enums\InterestPayoutStatus;
-use App\Enums\NotificationEvent;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\Interest\ListInterestHistoryRequest;
 use App\Http\Requests\Admin\Payout\CreatePayoutBatchRequest;
+use App\Http\Requests\Admin\Payout\DisbursePayoutsRequest;
 use App\Http\Requests\Admin\Payout\ListAllPayoutsRequest;
 use App\Http\Requests\Admin\Payout\ListPayoutBatchesRequest;
 use App\Http\Resources\Admin\InterestConfigResource;
@@ -21,24 +22,14 @@ use App\Models\InterestConfig;
 use App\Models\InterestEntry;
 use App\Models\InterestPayout;
 use App\Models\User;
-use App\Services\AuditLogger;
-use App\Services\InAppNotifier;
-use App\Support\Permissions;
 use App\Traits\ApiResponse;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpFoundation\Response;
 
 class InterestPayoutController extends Controller
 {
     use ApiResponse;
-
-    public function __construct(
-        private readonly AuditLogger $auditLogger,
-        private readonly InAppNotifier $notifier,
-    ) {}
 
     // ── Global Payouts & Batches ──────────────────────────────────────────────
 
@@ -228,146 +219,19 @@ class InterestPayoutController extends Controller
         );
     }
 
-    // ── Disburse (start batch) ────────────────────────────────────────────────
+    // ── Disburse (credit member wallets) ──────────────────────────────────────
 
-    public function disburse(Request $request, InterestConfig $interestConfig): JsonResponse
-    {
-        $this->authorize(Permissions::INTEREST_DISBURSE);
-
-        abort_unless($interestConfig->status === InterestConfigStatus::APPROVED, Response::HTTP_UNPROCESSABLE_ENTITY, 'Only approved configurations can be disbursed.');
-        abort_unless($interestConfig->payouts()->exists(), Response::HTTP_UNPROCESSABLE_ENTITY, 'Create the payout batch before starting disbursement.');
-
+    public function disburse(
+        DisbursePayoutsRequest $request,
+        InterestConfig $interestConfig,
+        DisbursePayoutsToWalletAction $action
+    ): JsonResponse {
         /** @var User $actor */
         $actor = $request->user();
-
-        DB::transaction(function () use ($interestConfig, $actor): void {
-            $interestConfig->update(['status' => InterestConfigStatus::DISBURSING]);
-
-            // In a real implementation this would dispatch a job per payout.
-            // Here we mark the batch as started and leave individual statuses as pending.
-            $this->auditLogger->log($actor, 'interest.payout.disbursement-started', $interestConfig);
-        });
-
-        return $this->successResponse(message: 'Disbursement started. Payouts are being processed.');
-    }
-
-    // ── Retry a failed payout ─────────────────────────────────────────────────
-
-    public function retry(Request $request, InterestConfig $interestConfig, InterestPayout $payout): JsonResponse
-    {
-        $this->authorize(Permissions::INTEREST_DISBURSE);
-
-        abort_unless($payout->interest_config_id === $interestConfig->id, Response::HTTP_NOT_FOUND);
-        abort_unless($payout->status === InterestPayoutStatus::FAILED, Response::HTTP_UNPROCESSABLE_ENTITY, 'Only failed payouts can be retried.');
-
-        /** @var User $actor */
-        $actor = $request->user();
-
-        DB::transaction(function () use ($payout, $actor): void {
-            $payout->update([
-                'status'         => InterestPayoutStatus::PENDING,
-                'failure_reason' => null,
-            ]);
-
-            $this->auditLogger->log($actor, 'interest.payout.retried', $payout);
-        });
 
         return $this->successResponse(
-            data: $this->formatPayout($payout->fresh('member')),
-            message: 'Payout queued for retry.'
-        );
-    }
-
-    // ── Mark as paid (manual with proof) ─────────────────────────────────────
-
-    public function markPaid(Request $request, InterestConfig $interestConfig, InterestPayout $payout): JsonResponse
-    {
-        $this->authorize(Permissions::INTEREST_DISBURSE);
-
-        abort_unless($payout->interest_config_id === $interestConfig->id, Response::HTTP_NOT_FOUND);
-        abort_unless(
-            in_array($payout->status, [InterestPayoutStatus::FAILED, InterestPayoutStatus::PENDING], true),
-            Response::HTTP_UNPROCESSABLE_ENTITY,
-            'This payout is already paid.'
-        );
-
-        $request->validate([
-            'proof_reference' => ['required', 'string', 'max:255'],
-        ]);
-
-        /** @var User $actor */
-        $actor = $request->user();
-
-        DB::transaction(function () use ($payout, $actor, $request): void {
-            $payout->update([
-                'status'           => InterestPayoutStatus::PAID,
-                'proof_reference'  => $request->input('proof_reference'),
-                'marked_paid_by_id'=> $actor->id,
-                'paid_at'          => now(),
-                'failure_reason'   => null,
-            ]);
-
-            $this->checkBatchCompletion($payout->interest_config_id);
-
-            $this->auditLogger->log($actor, 'interest.payout.marked-paid', $payout, [
-                'proof_reference' => $request->input('proof_reference'),
-            ]);
-
-            if ($payout->member !== null) {
-                $formatted = InAppNotifier::formatNaira((string) $payout->total_payout);
-                $year = $payout->interestConfig?->year ?? now()->year;
-                $this->notifier->notify(
-                    recipient: $payout->member,
-                    event: NotificationEvent::PAYOUT_READY->value,
-                    category: 'payout',
-                    title: 'Payout completed',
-                    message: "Your {$year} savings and interest payout of {$formatted} has been paid.",
-                    data: [
-                        'interest_payout_id' => $payout->id,
-                        'total_payout' => (string) $payout->total_payout,
-                        'proof_reference' => $request->input('proof_reference'),
-                    ],
-                    settingEvent: NotificationEvent::PAYOUT_READY,
-                );
-            }
-        });
-
-        return $this->successResponse(
-            data: $this->formatPayout($payout->fresh('member')),
-            message: 'Payout marked as paid.'
-        );
-    }
-
-    // ── Record a failure (system/gateway callback) ────────────────────────────
-
-    public function markFailed(Request $request, InterestConfig $interestConfig, InterestPayout $payout): JsonResponse
-    {
-        $this->authorize(Permissions::INTEREST_DISBURSE);
-
-        abort_unless($payout->interest_config_id === $interestConfig->id, Response::HTTP_NOT_FOUND);
-        abort_unless($payout->status === InterestPayoutStatus::PENDING, Response::HTTP_UNPROCESSABLE_ENTITY, 'Only pending payouts can be marked as failed.');
-
-        $request->validate([
-            'failure_reason' => ['required', 'string', 'max:500'],
-        ]);
-
-        /** @var User $actor */
-        $actor = $request->user();
-
-        DB::transaction(function () use ($payout, $actor, $request): void {
-            $payout->update([
-                'status'         => InterestPayoutStatus::FAILED,
-                'failure_reason' => $request->input('failure_reason'),
-            ]);
-
-            $this->auditLogger->log($actor, 'interest.payout.failed', $payout, [
-                'reason' => $request->input('failure_reason'),
-            ]);
-        });
-
-        return $this->successResponse(
-            data: $this->formatPayout($payout->fresh('member')),
-            message: 'Payout marked as failed.'
+            data: $action->execute($actor, $interestConfig),
+            message: 'Payouts have been added to member wallets.'
         );
     }
 
@@ -475,37 +339,5 @@ class InterestPayoutController extends Controller
                 });
             })
             ->when($status !== 'all', fn (Builder $q): Builder => $q->where('status', $status));
-    }
-
-    private function checkBatchCompletion(string $configId): void
-    {
-        $hasPending = InterestPayout::where('interest_config_id', $configId)
-            ->whereIn('status', [InterestPayoutStatus::PENDING->value])
-            ->exists();
-
-        if (! $hasPending) {
-            InterestConfig::where('id', $configId)
-                ->update(['status' => InterestConfigStatus::COMPLETED->value]);
-        }
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function formatPayout(InterestPayout $p): array
-    {
-        return [
-            'id'                      => $p->id,
-            'member'                  => $p->member ? ['id' => $p->member->id, 'member_id' => $p->member->member_id, 'name' => $p->member->full_name] : null,
-            'savings_amount'          => (float) $p->savings_amount,
-            'interest_amount'         => (float) $p->interest_amount,
-            'total_payout'            => (float) $p->total_payout,
-            'payout_account_snapshot' => $p->payout_account_snapshot,
-            'status'                  => $p->status->value,
-            'status_label'            => $p->status->label(),
-            'failure_reason'          => $p->failure_reason,
-            'proof_reference'         => $p->proof_reference,
-            'paid_at'                 => $p->paid_at?->toIso8601String(),
-        ];
     }
 }

@@ -110,7 +110,10 @@ class WalletController extends Controller
         $filter = $validated['filter'] ?? null;
 
         $query = $member->walletTransactions()
-            ->when($filter === 'money_in', fn (Builder $q) => $q->where('type', WalletTransactionType::TOPUP->value))
+            ->when($filter === 'money_in', fn (Builder $q) => $q->whereIn('type', [
+                WalletTransactionType::TOPUP->value,
+                WalletTransactionType::PAYOUT->value,
+            ]))
             ->when($filter === 'money_out', fn (Builder $q) => $q->where('type', WalletTransactionType::WITHDRAWAL->value))
             ->when($filter === 'pending', fn (Builder $q) => $q->where('status', WalletTransactionStatus::PENDING->value))
             ->when($filter === 'failed', fn (Builder $q) => $q->where('status', WalletTransactionStatus::FAILED->value))

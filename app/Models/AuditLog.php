@@ -160,6 +160,8 @@ class AuditLog extends Model
             'interest.config.rejected' => 'Rejected interest config',
             'interest.entry.exception-granted' => 'Granted interest exception',
             'interest.payout.batch-created' => 'Created interest payout batch',
+            'interest.payout.disbursed' => 'Credited payout batch to member wallets',
+            'interest.payout.credited' => 'Credited payout to member wallet',
             'interest.payout.disbursement-started' => 'Started interest disbursement',
             'interest.payout.retried' => 'Retried interest payout',
             'interest.payout.marked-paid' => 'Marked interest payout paid',

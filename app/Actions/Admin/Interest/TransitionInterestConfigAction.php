@@ -121,15 +121,16 @@ final class TransitionInterestConfigAction
             'Payout batch has already been created for this configuration.'
         );
 
+        // Forfeiting loses the interest only, so every member with savings is paid
         $entries = $interestConfig->entries()
-            ->whereIn('status', [InterestEntryStatus::ELIGIBLE->value, InterestEntryStatus::EXCEPTION->value])
             ->with('member.payoutBankAccount')
-            ->get();
+            ->get()
+            ->filter(fn (InterestEntry $entry): bool => bccomp((string) $entry->total_contributions, '0', 2) > 0);
 
         abort_if(
             $entries->isEmpty(),
             Response::HTTP_UNPROCESSABLE_ENTITY,
-            'No eligible members to include in the payout batch.'
+            'No members with savings to include in the payout batch.'
         );
 
         DB::transaction(function () use ($interestConfig, $entries, $actor): void {
@@ -138,14 +139,17 @@ final class TransitionInterestConfigAction
                 $snapshot = $account
                     ? $account->bank_name.' •••• '.substr($account->account_number, -4)
                     : null;
+                $interest = $entry->status === InterestEntryStatus::FORFEITED
+                    ? '0.00'
+                    : (string) $entry->interest_amount;
 
                 InterestPayout::create([
                     'interest_config_id'      => $interestConfig->id,
                     'interest_entry_id'       => $entry->id,
                     'member_id'               => $entry->member_id,
                     'savings_amount'          => $entry->total_contributions,
-                    'interest_amount'         => $entry->interest_amount,
-                    'total_payout'            => bcadd((string) $entry->total_contributions, (string) $entry->interest_amount, 2),
+                    'interest_amount'         => $interest,
+                    'total_payout'            => bcadd((string) $entry->total_contributions, $interest, 2),
                     'status'                  => InterestPayoutStatus::PENDING,
                     'payout_account_snapshot' => $snapshot,
                 ]);
@@ -154,6 +158,7 @@ final class TransitionInterestConfigAction
             $this->auditLogger->log($actor, 'interest.payout.batch-created', $interestConfig, [
                 'year'             => $interestConfig->year,
                 'members_in_batch' => $entries->count(),
+                'forfeited_count'  => $entries->where('status', InterestEntryStatus::FORFEITED)->count(),
             ]);
         });
 

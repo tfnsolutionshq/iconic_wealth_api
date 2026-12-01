@@ -1,0 +1,120 @@
+
+name: Deploy Iconic Wealth API
+
+on:
+  push:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+concurrency:
+  group: iconic-wealth-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Build and Deploy to DreamHost
+    runs-on: ubuntu-latest
+
+    steps:
+      # 1. Get latest source code
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # 2. Setup PHP
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: mbstring, xml, ctype, iconv, intl, pdo_mysql, bcmath, curl, zip, gd, fileinfo, openssl, tokenizer
+          tools: composer:v2
+          coverage: none
+
+      # 3. Install production dependencies
+      - name: Install Composer dependencies
+        run: |
+          composer validate --no-check-publish
+          composer install \
+            --no-dev \
+            --prefer-dist \
+            --optimize-autoloader \
+            --no-interaction
+
+      # 4. Prepare deployment archive
+      - name: Prepare deployment package
+        run: |
+          tar -czf deployment.tar.gz \
+            --exclude=.git \
+            --exclude=.env \
+            --exclude=storage \
+            --exclude=bootstrap/cache \
+            --exclude=.github \
+            .
+
+      # 5. Configure SSH
+      - name: Configure SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          DREAMHOST_HOST: ${{ secrets.DREAMHOST_HOST }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+
+          ssh-keyscan -H "$DREAMHOST_HOST" >> ~/.ssh/known_hosts
+
+      # 6. Upload deployment package
+      - name: Upload application to DreamHost
+        env:
+          DREAMHOST_HOST: ${{ secrets.DREAMHOST_HOST }}
+          DREAMHOST_USER: ${{ secrets.DREAMHOST_USER }}
+        run: |
+          scp deployment.tar.gz \
+            "$DREAMHOST_USER@$DREAMHOST_HOST:/home/tfnsolutions/deployment.tar.gz"
+
+      # 7. Deploy application
+      - name: Deploy Laravel application
+        env:
+          DREAMHOST_HOST: ${{ secrets.DREAMHOST_HOST }}
+          DREAMHOST_USER: ${{ secrets.DREAMHOST_USER }}
+        run: |
+          ssh "$DREAMHOST_USER@$DREAMHOST_HOST" << 'ENDSSH'
+            set -e
+
+            APP_DIR="/home/tfnsolutions/api.iconicwealth.tfnsolutions.us"
+            PACKAGE="/home/tfnsolutions/deployment.tar.gz"
+
+            cd "$APP_DIR"
+
+            echo "Starting Iconic Wealth deployment..."
+
+            # Extract updated application.
+            # Existing .env and storage are preserved.
+            tar -xzf "$PACKAGE" -C "$APP_DIR"
+
+            rm -f "$PACKAGE"
+
+            # Ensure Laravel cache directory exists.
+            mkdir -p bootstrap/cache
+
+            # Clear old Laravel caches.
+            php artisan optimize:clear
+
+            # Run database migrations.
+            php artisan migrate --force
+
+            # Build production caches.
+            php artisan optimize
+
+            # Restart queue workers if configured.
+            php artisan queue:restart || true
+
+            echo "Iconic Wealth deployment completed successfully!"
+
+          ENDSSH
