@@ -211,20 +211,36 @@ class PayoutDisbursementTest extends TestCase
             ->assertCreated();
     }
 
-    public function test_a_disbursed_configuration_cannot_be_deleted(): void
+    public function test_only_a_super_admin_can_delete_a_disbursed_configuration(): void
     {
         $admin = User::factory()->staff()->create();
         $admin->assignRole(Roles::SUPER_ADMIN);
         $config = $this->config($admin);
-        $this->payout($config, $this->member());
+        $member = $this->member();
+        $this->payout($config, $member);
 
         $this->actingAs($admin)->postJson($this->url($config))->assertOk();
 
+        $finance = User::factory()->staff()->create();
+        $finance->assignRole(Roles::FINANCE);
+
+        $this->actingAs($finance)
+            ->deleteJson("/api/v1/admin/interest/{$config->id}")
+            ->assertForbidden();
+        $this->assertDatabaseHas('interest_configs', ['id' => $config->id]);
+
         $this->actingAs($admin)
             ->deleteJson("/api/v1/admin/interest/{$config->id}")
-            ->assertStatus(422);
+            ->assertOk();
 
-        $this->assertDatabaseHas('interest_configs', ['id' => $config->id]);
+        // Everything that belonged to it goes; the money already in the wallet stays
+        $this->assertDatabaseMissing('interest_configs', ['id' => $config->id]);
+        $this->assertDatabaseCount('interest_payouts', 0);
+        $this->assertDatabaseCount('interest_entries', 0);
+        $this->assertDatabaseHas('wallet_transactions', ['member_id' => $member->id, 'type' => 'payout']);
+
+        $log = \App\Models\AuditLog::where('action', 'interest.config.deleted')->sole();
+        $this->assertSame(1, $log->payload['paid_payouts']);
     }
 
     public function test_forfeited_members_receive_their_savings_without_interest(): void

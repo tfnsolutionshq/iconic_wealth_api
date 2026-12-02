@@ -9,6 +9,7 @@ use App\Enums\InterestPayoutStatus;
 use App\Models\InterestConfig;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Support\Roles;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -149,7 +150,10 @@ final class UpsertInterestConfigAction
 
     /**
      * Deletes an interest configuration along with its payouts, entries, ranges, and member links.
-     * Once any payout has been paid it is kept, so the same year cannot be paid twice.
+     *
+     * A configuration that has already paid members can be deleted too, but only by a
+     * super administrator. The money already credited to wallets is NOT taken back, and
+     * the year can be paid again afterwards, so this is meant for test data.
      */
     public function delete(User $actor, InterestConfig $interestConfig): void
     {
@@ -157,15 +161,18 @@ final class UpsertInterestConfigAction
             // Waits for a disbursement that is in progress
             InterestConfig::query()->lockForUpdate()->findOrFail($interestConfig->getKey());
 
+            $paidPayouts = $interestConfig->payouts()->where('status', InterestPayoutStatus::PAID->value)->count();
+
             abort_if(
-                $interestConfig->payouts()->where('status', InterestPayoutStatus::PAID->value)->exists(),
-                Response::HTTP_UNPROCESSABLE_ENTITY,
-                'This configuration has already paid members and cannot be deleted.'
+                $paidPayouts > 0 && ! $actor->hasRole(Roles::SUPER_ADMIN),
+                Response::HTTP_FORBIDDEN,
+                'Only a super administrator can delete a configuration that has already paid members.'
             );
 
             $payload = [
-                'year'   => $interestConfig->year,
-                'status' => $interestConfig->status->value,
+                'year'         => $interestConfig->year,
+                'status'       => $interestConfig->status->value,
+                'paid_payouts' => $paidPayouts,
             ];
 
             $this->auditLogger->log($actor, 'interest.config.deleted', $interestConfig, $payload);
