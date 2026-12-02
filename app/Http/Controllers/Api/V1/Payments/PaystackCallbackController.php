@@ -92,11 +92,10 @@ class PaystackCallbackController extends Controller
 
         $state = is_string($transaction['status'] ?? null) ? $transaction['status'] : null;
         $gatewayReference = isset($transaction['reference']) ? (string) $transaction['reference'] : null;
-        $paid = $transaction['amount'] ?? null;
 
         if ($pendingContribution && $contribution !== null) {
             if ($state === 'success') {
-                if (is_numeric($paid) && (int) $paid === PaystackService::toSubunit((string) $contribution->amount)) {
+                if (PaystackService::chargeMatches($transaction, (string) $contribution->amount)) {
                     $confirmSavings->confirm($contribution, $gatewayReference, 'callback');
                 }
             } elseif (in_array($state, self::FAILURE_STATES, true)) {

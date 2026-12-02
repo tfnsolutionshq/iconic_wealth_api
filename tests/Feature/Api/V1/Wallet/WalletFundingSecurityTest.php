@@ -108,6 +108,26 @@ class WalletFundingSecurityTest extends TestCase
         $this->artisan('wallet:audit')->assertSuccessful();
     }
 
+    public function test_a_top_up_where_the_customer_also_pays_the_paystack_fee_is_credited_in_full(): void
+    {
+        $member = $this->member();
+        $this->entry($member, WalletTransactionType::TOPUP, 'IWH-WAL-FEE');
+
+        $this->charge = [
+            'status' => 'success',
+            'reference' => 'IWH-WAL-FEE',
+            'currency' => 'NGN',
+            'amount' => 5000000 + 100000,
+            'requested_amount' => 5000000,
+            'fees' => 100000,
+        ];
+
+        $this->verify($member, 'IWH-WAL-FEE')->assertOk();
+
+        // The member gets what was asked for; the fee they paid is Paystack's
+        $this->assertSame('50000.00', $this->balance($member));
+    }
+
     public function test_a_webhook_with_the_wrong_amount_credits_nothing(): void
     {
         $member = $this->member();

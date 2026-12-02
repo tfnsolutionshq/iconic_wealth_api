@@ -250,6 +250,45 @@ class WalletWithdrawalTest extends TestCase
         $this->actingAs($finance)->getJson(self::URL.'?per_page=500')->assertStatus(422);
     }
 
+    public function test_rejected_requests_stay_in_the_list_and_can_be_filtered(): void
+    {
+        $rejected = $this->approved();
+        $open = $this->withdrawal('Ngozi');
+        $finance = $this->staff(Roles::FINANCE);
+
+        $this->actingAs($finance)->postJson(self::URL."/{$rejected->id}/reject", ['reason' => 'No'])->assertOk();
+
+        // The default view shows everything, newest first
+        $this->actingAs($finance)->getJson(self::URL)
+            ->assertOk()
+            ->assertJsonPath('meta.total', 2)
+            ->assertJsonPath('meta.counts.all', 2)
+            ->assertJsonPath('meta.counts.open', 1)
+            ->assertJsonPath('meta.counts.requested', 1)
+            ->assertJsonPath('meta.counts.rejected', 1)
+            ->assertJsonPath('meta.counts.paid', 0);
+
+        $this->actingAs($finance)->getJson(self::URL.'?status=rejected')
+            ->assertOk()
+            ->assertJsonPath('meta.total', 1)
+            ->assertJsonPath('data.0.id', $rejected->id)
+            ->assertJsonPath('data.0.status', 'rejected')
+            ->assertJsonPath('data.0.rejection_reason', 'No');
+
+        // The queue of work still excludes it
+        $this->actingAs($finance)->getJson(self::URL.'?status=open')
+            ->assertOk()
+            ->assertJsonPath('meta.total', 1)
+            ->assertJsonPath('data.0.id', $open->id);
+
+        // Counts follow the search, but not the status being viewed
+        $this->actingAs($finance)->getJson(self::URL.'?status=rejected&search=Ngozi')
+            ->assertOk()
+            ->assertJsonPath('meta.total', 0)
+            ->assertJsonPath('meta.counts.all', 1)
+            ->assertJsonPath('meta.counts.rejected', 0);
+    }
+
     // ---- Review ----
 
     public function test_approval_moves_no_money_and_happens_once(): void

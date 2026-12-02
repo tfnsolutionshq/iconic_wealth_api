@@ -167,6 +167,7 @@ class SavingsAccountTest extends TestCase
                     'data' => [
                         'reference' => $reference,
                         'status' => 'success',
+                        'currency' => 'NGN',
                         'amount' => $contribution === null
                             ? 0
                             : PaystackService::toSubunit((string) $contribution->amount),

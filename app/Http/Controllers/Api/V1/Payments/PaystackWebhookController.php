@@ -15,6 +15,7 @@ use App\Http\Controllers\Controller;
 use App\Models\SavingsContribution;
 use App\Models\WalletTransaction;
 use App\Models\WithdrawalRequest;
+use App\Services\PaystackService;
 use App\Traits\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -46,7 +47,10 @@ class PaystackWebhookController extends Controller
                 ->where('reference', $reference)
                 ->first();
 
-            if ($contribution !== null && $contribution->status === SavingsContributionStatus::PENDING) {
+            // Confirmed only for the amount that was asked for; anything else is left pending
+            if ($contribution !== null
+                && $contribution->status === SavingsContributionStatus::PENDING
+                && PaystackService::chargeMatches($data, (string) $contribution->amount)) {
                 $action->confirm($contribution, $reference, 'webhook');
             }
 

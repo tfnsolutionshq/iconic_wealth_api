@@ -70,9 +70,7 @@ final class VerifySavingsContributionAction
      */
     private function assertAmountMatches(SavingsContribution $contribution, array $transaction): void
     {
-        $paid = $transaction['amount'] ?? null;
-
-        if (! is_numeric($paid) || (int) $paid !== PaystackService::toSubunit((string) $contribution->amount)) {
+        if (! PaystackService::chargeMatches($transaction, (string) $contribution->amount)) {
             throw new PaymentAmountMismatchException();
         }
     }

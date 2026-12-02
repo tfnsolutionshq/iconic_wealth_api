@@ -97,6 +97,7 @@ class PaystackPaymentTest extends TestCase
                     'data' => [
                         'reference' => $reference,
                         'status' => 'success',
+                        'currency' => 'NGN',
                         'amount' => $contribution === null
                             ? 0
                             : PaystackService::toSubunit((string) $contribution->amount),
@@ -270,6 +271,7 @@ class PaystackPaymentTest extends TestCase
                 'data' => [
                     'reference' => $contribution->reference,
                     'status' => 'success',
+                    'currency' => 'NGN',
                     'amount' => 100,
                 ],
             ], 200),
@@ -353,6 +355,7 @@ class PaystackPaymentTest extends TestCase
             'data' => [
                 'reference' => $contribution->reference,
                 'status' => 'success',
+                'currency' => 'NGN',
                 'amount' => PaystackService::toSubunit((string) $contribution->amount),
             ],
         ])->assertOk();
@@ -362,6 +365,69 @@ class PaystackPaymentTest extends TestCase
         $this->assertSame('confirmed', $contribution->status->value);
         $this->assertNotNull($contribution->confirmed_at);
         $this->assertSame('15000.00', $member->savingsMonths()->firstOrFail()->savedAmount());
+    }
+
+    public function test_a_payment_where_the_customer_also_pays_the_paystack_fee_is_confirmed(): void
+    {
+        $member = $this->memberWithTarget('15000');
+        $contribution = $this->pendingContribution($member, '15000');
+        $asked = PaystackService::toSubunit((string) $contribution->amount);
+
+        // The account makes the customer bear the fee, so the total charged is higher
+        $charge = [
+            'reference' => $contribution->reference,
+            'status' => 'success',
+            'currency' => 'NGN',
+            'amount' => $asked + 162589,
+            'requested_amount' => $asked,
+            'fees' => 162589,
+        ];
+
+        $this->fakePaystack([
+            'api.paystack.co/transaction/verify/*' => Http::response(['status' => true, 'data' => $charge], 200),
+        ]);
+
+        $this->authed($member)
+            ->postJson(self::CONTRIBUTIONS.'/'.$contribution->reference.'/verify')
+            ->assertOk();
+
+        $this->assertSame('confirmed', $contribution->fresh()->status->value);
+        $this->assertSame('15000.00', $member->savingsMonths()->firstOrFail()->savedAmount());
+    }
+
+    public function test_a_payment_for_less_than_was_asked_is_never_confirmed(): void
+    {
+        $member = $this->memberWithTarget('15000');
+        $contribution = $this->pendingContribution($member, '15000');
+
+        $charge = [
+            'reference' => $contribution->reference,
+            'status' => 'success',
+            'currency' => 'NGN',
+            'amount' => 10000,
+            'requested_amount' => 10000,
+            'fees' => 0,
+        ];
+
+        // Over the webhook, which has no member signed in
+        $this->postWebhook(['event' => 'charge.success', 'data' => $charge])->assertOk();
+        $this->assertSame('pending', $contribution->fresh()->status->value);
+
+        // Over the callback
+        $this->fakePaystack([
+            'api.paystack.co/transaction/verify/*' => Http::response(['status' => true, 'data' => $charge], 200),
+        ]);
+        config(['services.paystack.callback_url' => 'http://localhost:5173/member/contribute/result']);
+        $this->get('/api/v1/payments/paystack/callback?reference='.$contribution->reference)->assertRedirect();
+        $this->assertSame('pending', $contribution->fresh()->status->value);
+
+        // A wrong currency is refused as well
+        $this->postWebhook(['event' => 'charge.success', 'data' => [
+            'reference' => $contribution->reference,
+            'currency' => 'USD',
+            'amount' => PaystackService::toSubunit((string) $contribution->amount),
+        ]])->assertOk();
+        $this->assertSame('pending', $contribution->fresh()->status->value);
     }
 
     public function test_webhook_is_idempotent(): void
@@ -374,6 +440,7 @@ class PaystackPaymentTest extends TestCase
             'data' => [
                 'reference' => $contribution->reference,
                 'status' => 'success',
+                'currency' => 'NGN',
                 'amount' => PaystackService::toSubunit((string) $contribution->amount),
             ],
         ];
@@ -504,6 +571,7 @@ class PaystackPaymentTest extends TestCase
                 'data' => [
                     'reference' => 'IWH-SAV-TAMPERED',
                     'status' => 'success',
+                    'currency' => 'NGN',
                     'amount' => 10000, // 100 NGN instead of 15,100 NGN
                 ],
             ], 200),

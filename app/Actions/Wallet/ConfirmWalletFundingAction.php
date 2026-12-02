@@ -129,9 +129,7 @@ final class ConfirmWalletFundingAction
         $paid = $payment['amount'] ?? null;
 
         if ($transaction->type === WalletTransactionType::TOPUP
-            && is_numeric($paid)
-            && (int) $paid === PaystackService::toSubunit((string) $transaction->amount)
-            && ($payment['currency'] ?? null) === 'NGN') {
+            && PaystackService::chargeMatches($payment, (string) $transaction->amount)) {
             return;
         }
 

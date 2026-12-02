@@ -32,13 +32,12 @@ class WalletWithdrawalController extends Controller
     public function index(ListWalletWithdrawalsRequest $request): JsonResponse
     {
         $validated = $request->validated();
-        $status = $validated['status'] ?? 'open';
+        // Everything by default, so a rejected or paid request stays visible
+        $status = $validated['status'] ?? 'all';
         $search = trim((string) ($validated['search'] ?? ''));
 
-        $withdrawals = WithdrawalRequest::query()
-            ->with(self::RELATIONS)
-            ->when($status === 'open', fn (Builder $q) => $q->whereIn('status', array_column(WithdrawalStatus::open(), 'value')))
-            ->when(! in_array($status, ['all', 'open'], true), fn (Builder $q) => $q->where('status', $status))
+        // Every filter except the status, so the counts can offer the other statuses too
+        $base = WithdrawalRequest::query()
             ->when(isset($validated['needs_attention']), fn (Builder $q) => $q->where('needs_attention', $request->boolean('needs_attention')))
             ->when(isset($validated['from']), fn (Builder $q) => $q->whereDate('created_at', '>=', $validated['from']))
             ->when(isset($validated['to']), fn (Builder $q) => $q->whereDate('created_at', '<=', $validated['to']))
@@ -57,7 +56,23 @@ class WalletWithdrawalController extends Controller
                         ->orWhere('member_id', 'like', $like)
                         ->orWhere('email', 'like', $like)
                         ->orWhere('phone', 'like', $like)));
-            })
+            });
+
+        $perStatus = (clone $base)->selectRaw('status, COUNT(*) as total')->groupBy('status')->pluck('total', 'status');
+        $counts = ['all' => (int) $perStatus->sum(), 'open' => 0];
+
+        foreach (WithdrawalStatus::cases() as $case) {
+            $counts[$case->value] = (int) ($perStatus[$case->value] ?? 0);
+        }
+
+        foreach (WithdrawalStatus::open() as $case) {
+            $counts['open'] += $counts[$case->value];
+        }
+
+        $withdrawals = (clone $base)
+            ->with(self::RELATIONS)
+            ->when($status === 'open', fn (Builder $q) => $q->whereIn('status', array_column(WithdrawalStatus::open(), 'value')))
+            ->when(! in_array($status, ['all', 'open'], true), fn (Builder $q) => $q->where('status', $status))
             ->latest()
             ->paginate((int) ($validated['per_page'] ?? 15));
 
@@ -69,6 +84,8 @@ class WalletWithdrawalController extends Controller
                 'per_page' => $withdrawals->perPage(),
                 'last_page' => $withdrawals->lastPage(),
                 'total' => $withdrawals->total(),
+                // How many requests each filter would show, for the filter tabs
+                'counts' => $counts,
             ],
         );
     }

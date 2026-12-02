@@ -310,6 +310,36 @@ final class PaystackService
     }
 
     /**
+     * Whether a successful charge is for the amount we asked for, in Naira.
+     *
+     * When the Paystack account makes the customer bear the transaction fee, the
+     * total charged (`amount`) is higher than what we asked for. The amount we
+     * asked for is `requested_amount`, so that is what must match; the customer
+     * can never have paid less than it.
+     *
+     * @param  array<string, mixed>  $transaction  Paystack's data for the charge
+     */
+    public static function chargeMatches(array $transaction, string $expectedAmount): bool
+    {
+        $expected = self::toSubunit($expectedAmount);
+        $paid = $transaction['amount'] ?? null;
+        $requested = $transaction['requested_amount'] ?? null;
+        $fees = $transaction['fees'] ?? 0;
+
+        if (! is_numeric($paid) || ($transaction['currency'] ?? null) !== 'NGN') {
+            return false;
+        }
+
+        if (is_numeric($requested)) {
+            return (int) $requested === $expected && (int) $paid >= $expected;
+        }
+
+        // Older payloads without requested_amount: the total, or the total less the fee
+        return (int) $paid === $expected
+            || (is_numeric($fees) && (int) $paid - (int) $fees === $expected);
+    }
+
+    /**
      * Convert a major-unit amount (e.g. 15100.00) to the gateway subunit (kobo).
      */
     public static function toSubunit(string $amount): int
