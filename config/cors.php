@@ -1,25 +1,30 @@
 <?php
 
+/*
+|--------------------------------------------------------------------------
+| Cross-Origin Resource Sharing (CORS)
+|--------------------------------------------------------------------------
+|
+| Every deployment replaces this file, so nothing server-specific lives here.
+| The defaults are the production values; to change the allowed origins on a
+| server, set CORS_ALLOWED_ORIGINS in its .env (comma separated) instead of
+| editing this file.
+|
+*/
+
 return [
 
-    /*
-    |--------------------------------------------------------------------------
-    | Cross-Origin Resource Sharing (CORS) Configuration
-    |--------------------------------------------------------------------------
-    |
-    | Here you may configure your settings for cross-origin resource sharing
-    | or "CORS". This determines what cross-origin operations may execute
-    | in web browsers. You are free to adjust these settings as needed.
-    |
-    | To learn more: https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS
-    |
-    */
-
-    'paths' => ['*'],
+    'paths' => ['api/*', 'sanctum/csrf-cookie', 'login', 'logout'],
 
     'allowed_methods' => ['*'],
 
-    'allowed_origins' => [env('FRONTEND_URL', 'http://localhost:3000')],
+    'allowed_origins' => array_values(array_filter(array_map(
+        'trim',
+        explode(',', (string) env(
+            'CORS_ALLOWED_ORIGINS',
+            'https://iconicwealth.tfnsolutions.us,http://localhost:3000,http://localhost:5173,http://localhost:5174'
+        ))
+    ))),
 
     'allowed_origins_patterns' => [],
 

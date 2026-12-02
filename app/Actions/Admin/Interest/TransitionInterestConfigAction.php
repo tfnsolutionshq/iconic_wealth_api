@@ -287,9 +287,6 @@ final class TransitionInterestConfigAction
                 }
 
                 $isEligible = in_array($entry->status, [InterestEntryStatus::ELIGIBLE, InterestEntryStatus::EXCEPTION], true);
-                $rateLabel = $entry->applied_rate !== null
-                    ? rtrim(rtrim((string) $entry->applied_rate, '0'), '.').'%'
-                    : ($interestConfig->rate !== null ? rtrim(rtrim((string) $interestConfig->rate, '0'), '.').'%' : '');
 
                 if ($isEligible) {
                     $interestFormatted = InAppNotifier::formatNaira((string) $entry->interest_amount);
@@ -299,7 +296,7 @@ final class TransitionInterestConfigAction
                         event: NotificationEvent::YEAR_END_ANNOUNCEMENT->value,
                         category: 'interest',
                         title: "{$interestConfig->year} interest approved",
-                        message: "Your {$interestConfig->year} interest of {$interestFormatted}".($rateLabel !== '' ? " (at {$rateLabel})" : '').' has been approved. Savings and interest will be paid on payout day.',
+                        message: "Your {$interestConfig->year} interest of {$interestFormatted} has been approved. Savings and interest will be paid on payout day.",
                         data: [
                             'interest_config_id' => $interestConfig->id,
                             'year'               => $interestConfig->year,
@@ -310,13 +307,12 @@ final class TransitionInterestConfigAction
                         dedupeKey: "interest-approved:{$interestConfig->id}:{$member->id}",
                         sendInApp: $sendInApp,
                         sendEmail: $sendEmail,
-                        emailDetails: array_filter([
+                        emailDetails: [
                             'Savings Year'   => (string) $interestConfig->year,
                             'Contributions'  => $contributionsFormatted,
-                            'Rate Applied'   => $rateLabel,
                             'Interest'       => $interestFormatted,
                             'Eligibility'    => $entry->status->label(),
-                        ], fn (string $v): bool => $v !== ''),
+                        ],
                     );
                     $eligibleCount++;
                 } else {

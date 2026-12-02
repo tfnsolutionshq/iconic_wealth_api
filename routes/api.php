@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Http\Controllers\Api\V1\Admin\AuditLogController;
 use App\Http\Controllers\Api\V1\Admin\BankController;
 use App\Http\Controllers\Api\V1\Admin\InterestConfigController;
+use App\Http\Controllers\Api\V1\Admin\PaystackBalanceController;
 use App\Http\Controllers\Api\V1\Admin\InterestPayoutController;
 use App\Http\Controllers\Api\V1\Admin\DashboardController;
 use App\Http\Controllers\Api\V1\Admin\ReferralDashboardController;
@@ -165,6 +166,10 @@ Route::prefix('v1')->group(function (): void {
             Route::get('roles/{role}/permissions', [RolePermissionController::class, 'show'])->name('admin.roles.permissions.show');
             Route::post('roles/{role}/permissions', [RolePermissionController::class, 'add'])->name('admin.roles.permissions.add');
             Route::delete('roles/{role}/permissions', [RolePermissionController::class, 'remove'])->name('admin.roles.permissions.remove');
+
+            Route::get('paystack/balance', PaystackBalanceController::class)
+                ->middleware('throttle:30,1,paystack-balance')
+                ->name('admin.paystack.balance');
 
             Route::prefix('wallet-withdrawals')->group(function (): void {
                 Route::get('/', [WalletWithdrawalController::class, 'index'])->name('admin.wallet-withdrawals.index');
