@@ -266,7 +266,11 @@ class WalletWithdrawalTest extends TestCase
             ->assertJsonPath('meta.counts.open', 1)
             ->assertJsonPath('meta.counts.requested', 1)
             ->assertJsonPath('meta.counts.rejected', 1)
-            ->assertJsonPath('meta.counts.paid', 0);
+            ->assertJsonPath('meta.counts.paid', 0)
+            ->assertJsonPath('meta.amounts.paid', '0.00')
+            ->assertJsonPath('meta.amounts.rejected', bcadd((string) $rejected->amount, '0', 2))
+            ->assertJsonPath('meta.amounts.open', bcadd((string) $open->amount, '0', 2))
+            ->assertJsonPath('meta.amounts.all', bcadd((string) $rejected->amount, (string) $open->amount, 2));
 
         $this->actingAs($finance)->getJson(self::URL.'?status=rejected')
             ->assertOk()

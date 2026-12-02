@@ -58,15 +58,27 @@ class WalletWithdrawalController extends Controller
                         ->orWhere('phone', 'like', $like)));
             });
 
-        $perStatus = (clone $base)->selectRaw('status, COUNT(*) as total')->groupBy('status')->pluck('total', 'status');
-        $counts = ['all' => (int) $perStatus->sum(), 'open' => 0];
+        $perStatus = (clone $base)
+            ->selectRaw('status, COUNT(*) as total, COALESCE(SUM(amount), 0) as amount_total')
+            ->groupBy('status')
+            ->get()
+            ->keyBy(fn ($row) => $row->status instanceof WithdrawalStatus ? $row->status->value : (string) $row->status);
+
+        $counts = ['all' => 0, 'open' => 0];
+        // Money totals as strings, never floats, for the same filters as the counts
+        $amounts = ['all' => '0.00', 'open' => '0.00'];
 
         foreach (WithdrawalStatus::cases() as $case) {
-            $counts[$case->value] = (int) ($perStatus[$case->value] ?? 0);
+            $row = $perStatus->get($case->value);
+            $counts[$case->value] = (int) ($row?->total ?? 0);
+            $amounts[$case->value] = bcadd((string) ($row?->amount_total ?? '0'), '0', 2);
+            $counts['all'] += $counts[$case->value];
+            $amounts['all'] = bcadd($amounts['all'], $amounts[$case->value], 2);
         }
 
         foreach (WithdrawalStatus::open() as $case) {
             $counts['open'] += $counts[$case->value];
+            $amounts['open'] = bcadd($amounts['open'], $amounts[$case->value], 2);
         }
 
         $withdrawals = (clone $base)
@@ -86,6 +98,8 @@ class WalletWithdrawalController extends Controller
                 'total' => $withdrawals->total(),
                 // How many requests each filter would show, for the filter tabs
                 'counts' => $counts,
+                // The money behind each count: total amount per status, plus all and open
+                'amounts' => $amounts,
             ],
         );
     }
