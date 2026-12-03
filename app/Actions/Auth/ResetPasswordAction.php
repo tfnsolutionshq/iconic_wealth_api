@@ -40,7 +40,11 @@ final class ResetPasswordAction
     {
         DB::transaction(function () use ($user, $password): void {
             $user->forceFill(['password' => $password])->save();
-            $user->markSecurityChange();
+
+            // Setting a first password before ever signing in is activation, not a change
+            if ($user->last_login_at !== null) {
+                $user->markSecurityChange();
+            }
 
             // The account may have been compromised, so every existing session
             // is invalidated and the member must sign in again.

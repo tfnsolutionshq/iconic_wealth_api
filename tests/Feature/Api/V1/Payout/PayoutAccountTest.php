@@ -251,6 +251,18 @@ class PayoutAccountTest extends TestCase
         ]);
     }
 
+    public function test_setting_up_the_first_bank_account_does_not_pause_withdrawals(): void
+    {
+        $this->fakePaystackResolve('0123456789', 'FATIMA ABUBAKAR', '058');
+        $member = $this->member();
+
+        $this->authed($member)
+            ->postJson(self::BASE_URL, ['bank_code' => '058', 'account_number' => '0123456789'])
+            ->assertStatus(201);
+
+        $this->assertNull($member->fresh()->securityHoldEndsAt());
+    }
+
     public function test_member_cannot_set_up_payout_account_twice(): void
     {
         $this->fakePaystackResolve();

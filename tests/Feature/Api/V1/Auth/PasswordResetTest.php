@@ -154,6 +154,30 @@ class PasswordResetTest extends TestCase
         ]);
     }
 
+    public function test_first_password_before_any_sign_in_does_not_pause_withdrawals(): void
+    {
+        Mail::fake();
+        $member = $this->member();
+        $member->forceFill(['last_login_at' => null])->save();
+
+        $this->requestResetLink($member->email);
+        $this->postJson(self::RESET, $this->resetPayload($member->email, $this->tokenFromMail()))->assertOk();
+
+        $this->assertNull($member->fresh()->securityHoldEndsAt());
+    }
+
+    public function test_resetting_the_password_of_a_signed_in_member_pauses_withdrawals(): void
+    {
+        Mail::fake();
+        $member = $this->member();
+        $member->forceFill(['last_login_at' => now()->subDay()])->save();
+
+        $this->requestResetLink($member->email);
+        $this->postJson(self::RESET, $this->resetPayload($member->email, $this->tokenFromMail()))->assertOk();
+
+        $this->assertNotNull($member->fresh()->securityHoldEndsAt());
+    }
+
     public function test_reset_token_cannot_be_reused(): void
     {
         Mail::fake();

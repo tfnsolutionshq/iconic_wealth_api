@@ -51,7 +51,8 @@ final class SetupPayoutBankAccountAction
                 'verified_at' => now(),
             ]);
 
-            $member->markSecurityChange();
+            // No withdrawal pause here: this is the member's first account, so nothing
+            // has changed. Replacing it later goes through a change request, which does pause.
 
             $this->auditLogger->log($member, 'payout_account.setup', $account, [
                 'bank_name' => $account->bank_name,
