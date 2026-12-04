@@ -233,6 +233,9 @@ class CatchUpSavingsTest extends TestCase
             ->assertStatus(201)
             ->assertJsonPath('data.contribution.amount', '12100.00')
             ->assertJsonPath('data.contribution.net_amount', '12000.00')
+            ->assertJsonPath('data.total_paid', '12100.00')
+            ->assertJsonPath('data.total_net', '12000.00')
+            ->assertJsonPath('data.total_charge', '100.00')
             ->json('data.contribution.reference');
 
         Http::assertSent(fn (HttpRequest $request): bool => ($request->data()['amount'] ?? null) === 1210000);
@@ -248,7 +251,27 @@ class CatchUpSavingsTest extends TestCase
             ->assertJsonCount(2, 'data.allocations')
             ->assertJsonPath('data.allocations.0.net_amount', '10000.00')
             ->assertJsonPath('data.allocations.1.net_amount', '2000.00')
-            ->assertJsonPath('data.allocations.1.savings_month.period', '2026-02');
+            ->assertJsonPath('data.allocations.1.savings_month.period', '2026-02')
+            ->assertJsonPath('data.total_paid', '12100.00')
+            ->assertJsonPath('data.total_net', '12000.00')
+            ->assertJsonPath('data.total_charge', '100.00');
+    }
+
+    public function test_totals_cover_every_month_of_a_four_month_catch_up_payment(): void
+    {
+        $this->setNow('2026-04-15 10:00:00');
+        $member = $this->member('2026-04-10 09:00:00');
+        $reference = $this->pay($member, 40000)->reference;
+
+        $this->authed($member)
+            ->postJson(self::CONTRIBUTIONS.'/'.$reference.'/verify')
+            ->assertOk()
+            ->assertJsonCount(4, 'data.allocations')
+            ->assertJsonPath('data.contribution.net_amount', '10000.00')
+            ->assertJsonPath('data.total_paid', '40100.00')
+            ->assertJsonPath('data.total_net', '40000.00')
+            ->assertJsonPath('data.total_charge', '100.00')
+            ->assertJsonPath('data.allocations.3.savings_month.period', '2026-04');
     }
 
     public function test_skipped_month_after_getting_in_sync_is_forfeited_without_catch_up(): void

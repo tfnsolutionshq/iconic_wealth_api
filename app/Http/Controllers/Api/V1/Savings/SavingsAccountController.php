@@ -248,14 +248,24 @@ class SavingsAccountController extends Controller
     {
         $month = $contribution->savingsMonth;
 
+        // The payment itself followed by its shares for later months
+        $parts = collect([$contribution])->concat(
+            $contribution->children()->with('savingsMonth')->orderBy('reference')->get()
+        );
+
+        $sum = fn (string $column): string => $parts->reduce(
+            fn (string $total, SavingsContribution $part): string => bcadd($total, (string) $part->{$column}, 2),
+            '0.00'
+        );
+
         return [
+            // The whole payment, however many months it was split across
+            'total_paid' => $sum('amount'),
+            'total_net' => $sum('net_amount'),
+            'total_charge' => $sum('platform_charge'),
             'contribution' => (new SavingsContributionResource($contribution))->resolve(),
             // One entry per month the payment was credited to
-            'allocations' => SavingsContributionResource::collection(
-                collect([$contribution])->concat(
-                    $contribution->children()->with('savingsMonth')->orderBy('reference')->get()
-                )
-            )->resolve(),
+            'allocations' => SavingsContributionResource::collection($parts)->resolve(),
             'savings_month' => $month === null ? null : (new SavingsMonthResource($month))->resolve(),
             'target_met' => $month?->targetMet() ?? false,
         ];
