@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Api\V1\Savings;
 
+use App\Actions\Savings\BuildPayoutJourneyAction;
 use App\Actions\Savings\LockSavingsMonthAction;
 use App\Actions\Savings\RecordSavingsContributionAction;
 use App\Actions\Savings\SetSavingsTargetAction;
@@ -41,7 +42,8 @@ class SavingsAccountController extends Controller
     public function index(
         ViewSavingsSummaryRequest $request,
         SavingsPeriodResolver $periods,
-        SavingsSettings $settings
+        SavingsSettings $settings,
+        BuildPayoutJourneyAction $journey
     ): JsonResponse {
         /** @var User $member */
         $member = $request->user();
@@ -64,7 +66,7 @@ class SavingsAccountController extends Controller
                     : (new SavingsMonthResource($activeMonth))->resolve(),
                 'next_period' => $nextPeriod,
                 'summary' => $this->summary($member, $year),
-                'payout_journey' => $this->payoutJourney($member, $year, $cycleYear, $settings),
+                'payout_journey' => $journey->execute($member, $year, $cycleYear),
                 'settings' => [
                     'minimum_per_payment' => $settings->minimumPerPayment($cycleYear),
                     'platform_charge_per_payment' => $settings->platformChargePerPayment($cycleYear),
@@ -353,56 +355,6 @@ class SavingsAccountController extends Controller
             'months_target_met' => $targetMetCount,
             'defaulted_months' => $closedCount - $targetMetCount,
             'streak' => $streak,
-        ];
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function payoutJourney(User $member, int $year, ?int $cycleYear, SavingsSettings $settings): array
-    {
-        $firstMonth = SavingsCycle::monthName(SavingsCycle::FIRST_MONTH);
-        $lastMonth = SavingsCycle::monthName(SavingsCycle::LAST_MONTH);
-        $activeMonthName = SavingsCycle::monthName((int) now()->format('n'));
-        $payoutDate = $settings->payoutDate($cycleYear);
-
-        // Step 1 is active as soon as the member has savings this year
-        $hasSavings = $member->savingsMonths()->where('year', $year)->exists();
-
-        return [
-            'year' => $year,
-            'payout_date' => $payoutDate,
-            'steps' => [
-                [
-                    'step' => 1,
-                    'title' => 'Saving year',
-                    'description' => "{$firstMonth}–{$lastMonth} · {$activeMonthName} open",
-                    'completed' => $hasSavings,
-                    'active' => true,
-                ],
-                [
-                    'step' => 2,
-                    'title' => 'Interest calculated',
-                    'description' => 'After '.SavingsCycle::monthName(SavingsCycle::LAST_MONTH).' closes on '
-                        .SavingsCycle::deadline($year, SavingsCycle::LAST_MONTH)->format('D j M'),
-                    'completed' => false,
-                    'active' => false,
-                ],
-                [
-                    'step' => 3,
-                    'title' => 'Approval',
-                    'description' => 'Interest and payout approved by Iconic Wealth Hub',
-                    'completed' => false,
-                    'active' => false,
-                ],
-                [
-                    'step' => 4,
-                    'title' => 'Payout day',
-                    'description' => 'You withdraw your savings and interest',
-                    'completed' => false,
-                    'active' => false,
-                ],
-            ],
         ];
     }
 
