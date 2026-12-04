@@ -7,6 +7,7 @@ namespace App\Services;
 use App\Enums\SavingsContributionStatus;
 use App\Enums\SavingsMonthStatus;
 use App\Exceptions\SavingsCycleNotAssignedException;
+use App\Models\InterestPayout;
 use App\Models\SavingsContribution;
 use App\Models\SavingsCycle;
 use App\Models\SavingsMonth;
@@ -25,6 +26,9 @@ use DateTimeInterface;
  *
  * Cycle resolution: the year of the member's assigned savings cycle. A member
  * without one cannot save.
+ *
+ * A year is closed for good once its payout batch exists, whatever the date:
+ * the next period is then January of the following year.
  */
 final class SavingsPeriodResolver
 {
@@ -58,6 +62,33 @@ final class SavingsPeriodResolver
      * @return array{0: int, 1: int} [year, month]
      */
     public function startPeriod(User $member, ?DateTimeInterface $now = null): array
+    {
+        [$year, $month] = $this->duePeriod($member, $now);
+
+        while ($this->isPaidOut($year)) {
+            [$year, $month] = [$year + 1, SavingsCycleHelper::FIRST_MONTH];
+        }
+
+        return [$year, $month];
+    }
+
+    /**
+     * Whether the year's payout batch has been created. The batch fixes what each
+     * member is paid, so money saved after it would never be paid out.
+     */
+    public function isPaidOut(int $year): bool
+    {
+        return InterestPayout::query()
+            ->whereHas('config', fn ($query) => $query->where('year', $year))
+            ->exists();
+    }
+
+    /**
+     * The period due by the calendar and the member's progress alone.
+     *
+     * @return array{0: int, 1: int} [year, month]
+     */
+    private function duePeriod(User $member, ?DateTimeInterface $now = null): array
     {
         $now = CarbonImmutable::instance($now ?? now());
         $cycleYear = $this->resolveCycleYear($member, $now->year);

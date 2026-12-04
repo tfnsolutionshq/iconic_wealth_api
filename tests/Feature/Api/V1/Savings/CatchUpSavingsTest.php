@@ -6,7 +6,13 @@ namespace Tests\Feature\Api\V1\Savings;
 
 use App\Actions\Savings\AutoLockSavingsMonthsAction;
 use App\Actions\Savings\ConfirmSavingsContributionAction;
+use App\Enums\InterestConfigStatus;
+use App\Enums\InterestEntryStatus;
+use App\Enums\InterestPayoutStatus;
 use App\Enums\SavingsMonthStatus;
+use App\Models\InterestConfig;
+use App\Models\InterestEntry;
+use App\Models\InterestPayout;
 use App\Models\SavingsContribution;
 use App\Models\SavingsCycle;
 use App\Models\SavingsMonth;
@@ -504,5 +510,74 @@ class CatchUpSavingsTest extends TestCase
             ->assertJsonPath('data.is_catch_up', false)
             ->assertJsonPath('data.next_period.period', '2026-06')
             ->assertJsonPath('data.next_period.is_catch_up', false);
+    }
+
+    private function createPayoutBatch(User $member, int $year): void
+    {
+        $config = InterestConfig::create([
+            'year' => $year,
+            'savings_start' => $year.'-01-01',
+            'savings_end' => $year.'-11-30',
+            'contribution_close' => $year.'-12-05',
+            'rate' => 10.00,
+            'rounding' => 'naira',
+            'applies_to' => 'all',
+            'proportional_basis' => true,
+            'status' => InterestConfigStatus::APPROVED,
+            'created_by_id' => $member->id,
+        ]);
+
+        $entry = InterestEntry::create([
+            'interest_config_id' => $config->id,
+            'member_id' => $member->id,
+            'total_contributions' => '10000.00',
+            'share_percent' => '100.0000',
+            'applied_rate' => '10.00',
+            'interest_amount' => '0.00',
+            'status' => InterestEntryStatus::ELIGIBLE,
+        ]);
+
+        InterestPayout::create([
+            'interest_config_id' => $config->id,
+            'interest_entry_id' => $entry->id,
+            'member_id' => $member->id,
+            'savings_amount' => '10000.00',
+            'interest_amount' => '0.00',
+            'total_payout' => '10000.00',
+            'status' => InterestPayoutStatus::PENDING,
+        ]);
+    }
+
+    public function test_no_contribution_or_target_is_accepted_once_the_year_has_a_payout_batch(): void
+    {
+        // Well before catch-up would normally close on 5 December
+        $this->setNow('2026-09-15 10:00:00');
+        $member = $this->member('2026-09-10 09:00:00');
+        $this->pay($member, 10000);
+
+        $this->createPayoutBatch($member, 2026);
+
+        $this->authed($member)
+            ->postJson(self::CONTRIBUTIONS, ['amount' => 10000])
+            ->assertStatus(422)
+            ->assertJsonPath('errors.code.0', 'savings_cycle_not_started');
+
+        $this->authed($member)
+            ->postJson(self::TARGET, ['target_amount' => 20000])
+            ->assertStatus(422);
+
+        $this->assertSame(1, $member->savingsContributions()->count());
+    }
+
+    public function test_a_payout_batch_for_another_year_does_not_block_contributions(): void
+    {
+        $this->setNow('2026-09-15 10:00:00');
+        $member = $this->member('2026-09-10 09:00:00');
+
+        $this->createPayoutBatch($member, 2025);
+
+        $this->pay($member, 10000);
+
+        $this->assertSame(1, $member->savingsContributions()->count());
     }
 }
