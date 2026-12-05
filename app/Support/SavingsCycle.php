@@ -22,7 +22,8 @@ final class SavingsCycle
 
     public const LAST_MONTH = 11;
 
-    public const LOCK_DAY = 5;
+    // TEMPORARY: moved from 5 to 8 for team testing in December 2026. Revert to 5 afterwards.
+    public const LOCK_DAY = 8;
 
     public static function isSavingMonth(int $month): bool
     {
