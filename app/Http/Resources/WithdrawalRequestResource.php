@@ -26,6 +26,8 @@ class WithdrawalRequestResource extends JsonResource
             'id' => $withdrawal->id,
             'reference' => $withdrawal->walletTransaction?->reference,
             'amount' => $withdrawal->amount,
+            'fee' => $withdrawal->fee,
+            'total' => $withdrawal->total(),
             'status' => $withdrawal->status->value,
             'status_label' => $withdrawal->status->label(),
             'note' => $withdrawal->note,

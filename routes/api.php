@@ -109,6 +109,7 @@ Route::prefix('v1')->group(function (): void {
                 ->middleware('throttle:10,1,withdraw')
                 ->name('wallet.withdraw');
             Route::get('withdrawals', [WithdrawalController::class, 'index'])->name('wallet.withdrawals.index');
+            Route::get('withdrawals/fee', [WithdrawalController::class, 'fee'])->name('wallet.withdrawals.fee');
             Route::post('withdrawals/{withdrawal}/cancel', [WithdrawalController::class, 'cancel'])
                 ->middleware('throttle:10,1,withdraw-cancel')
                 ->name('wallet.withdrawals.cancel');

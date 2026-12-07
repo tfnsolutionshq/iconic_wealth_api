@@ -56,7 +56,8 @@ final class WithdrawalSettlement
         // The unique reference makes a second refund impossible even if the checks above were bypassed
         $reference = 'IWH-REV-'.strtoupper(str_replace('-', '', (string) $withdrawal->getKey()));
 
-        $this->ledger->record($wallet, WalletTransactionType::REVERSAL, (string) $withdrawal->amount, WalletTransactionStatus::COMPLETED, [
+        // The fee goes back too: Paystack refunds its own charge on a transfer that did not complete
+        $this->ledger->record($wallet, WalletTransactionType::REVERSAL, $withdrawal->total(), WalletTransactionStatus::COMPLETED, [
             'reference' => $reference,
             'channel' => 'withdrawal',
             'note' => 'Refund of withdrawal '.$withdrawal->walletTransaction()->value('reference'),

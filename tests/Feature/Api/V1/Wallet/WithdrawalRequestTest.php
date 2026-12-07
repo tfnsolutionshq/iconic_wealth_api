@@ -83,23 +83,104 @@ class WithdrawalRequestTest extends TestCase
             ->assertCreated()
             ->assertJsonPath('data.status', 'requested')
             ->assertJsonPath('data.amount', '20000.50')
+            ->assertJsonPath('data.fee', '25.00')
+            ->assertJsonPath('data.total', '20025.50')
             ->assertJsonPath('data.destination.account_number_masked', '******6789');
 
         $withdrawal = WithdrawalRequest::sole();
         $this->assertTrue(Str::isUuid($response->json('data.id')));
         $this->assertSame('0123456789', $withdrawal->account_number);
         $this->assertSame('058', $withdrawal->bank_code);
-        $this->assertSame('29999.50', $this->balance($member));
+        $this->assertSame('29974.50', $this->balance($member));
 
         $entry = $withdrawal->walletTransaction;
         $this->assertSame(WalletTransactionType::WITHDRAWAL, $entry->type);
         $this->assertSame(WalletTransactionStatus::PENDING, $entry->status);
         $this->assertSame('50000.00', $entry->balance_before);
-        $this->assertSame('29999.50', $entry->balance_after);
+        $this->assertSame('29974.50', $entry->balance_after);
 
         $this->actingAs($member)->getJson('/api/v1/wallet')
-            ->assertJsonPath('data.balance', '29999.50')
-            ->assertJsonPath('data.pending_withdrawals', '20000.50');
+            ->assertJsonPath('data.balance', '29974.50')
+            ->assertJsonPath('data.pending_withdrawals', '20025.50');
+    }
+
+    public function test_the_fee_is_charged_on_top_and_the_bank_receives_only_the_amount(): void
+    {
+        foreach ([['1000', '10.00'], ['5000', '10.00'], ['5000.01', '25.00'], ['50000', '25.00'], ['50000.01', '50.00']] as [$amount, $fee]) {
+            $member = $this->member('100000.00');
+
+            $this->actingAs($member)->postJson(self::REQUEST, ['amount' => $amount])
+                ->assertCreated()
+                ->assertJsonPath('data.fee', $fee);
+
+            $this->assertSame(bcsub('100000.00', bcadd($amount, $fee, 2), 2), $this->balance($member));
+            $this->assertSame($fee, (string) WithdrawalRequest::where('member_id', $member->id)->sole()->fee);
+        }
+    }
+
+    public function test_amount_plus_fee_may_not_exceed_the_balance(): void
+    {
+        $member = $this->member('5000.00');
+
+        // The amount alone fits, the amount with its fee does not
+        $this->actingAs($member)->postJson(self::REQUEST, ['amount' => '5000'])
+            ->assertStatus(422)
+            ->assertJsonPath('errors.code.0', 'insufficient_wallet_balance');
+
+        $this->assertSame('5000.00', $this->balance($member));
+        $this->assertDatabaseCount('withdrawal_requests', 0);
+
+        // Exactly the balance, fee included, is allowed
+        $this->actingAs($member)->postJson(self::REQUEST, ['amount' => '4990'])->assertCreated();
+        $this->assertSame('0.00', $this->balance($member));
+    }
+
+    public function test_the_fee_is_fixed_when_requested_and_refunded_with_the_amount(): void
+    {
+        $member = $this->member();
+        $id = $this->actingAs($member)->postJson(self::REQUEST, ['amount' => '20000'])->json('data.id');
+
+        config(['iconic.withdrawals.fee_tiers' => [['up_to' => null, 'fee' => '500']]]);
+
+        $this->assertSame('25.00', (string) WithdrawalRequest::findOrFail($id)->fee);
+
+        $this->actingAs($member)->postJson(self::LIST."/{$id}/cancel")->assertOk();
+
+        $this->assertSame('50000.00', $this->balance($member));
+        $this->assertSame('20025.00', (string) \App\Models\WalletTransaction::where('type', 'reversal')->sole()->amount);
+    }
+
+    public function test_the_fee_preview_matches_the_charge(): void
+    {
+        $member = $this->member('20010.00');
+
+        $this->actingAs($member)->getJson(self::LIST.'/fee?amount=20000')
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('data.amount', '20000.00')
+            ->assertJsonPath('data.fee', '25.00')
+            ->assertJsonPath('data.total', '20025.00')
+            ->assertJsonPath('data.available_balance', '20010.00')
+            ->assertJsonPath('data.sufficient', false);
+
+        $this->actingAs($member)->getJson(self::LIST.'/fee?amount=20000')->assertOk();
+        $this->assertSame('20010.00', $this->balance($member));
+    }
+
+    public function test_the_fee_preview_is_validated_and_protected(): void
+    {
+        $this->getJson(self::LIST.'/fee?amount=5000')->assertUnauthorized();
+
+        $staff = User::factory()->staff()->create();
+        $staff->assignRole(Roles::SUPPORT);
+        $this->actingAs($staff)->getJson(self::LIST.'/fee?amount=5000')->assertForbidden();
+
+        $member = $this->member();
+        foreach (['', 'abc', '999', '5000.001'] as $amount) {
+            $this->actingAs($member)->getJson(self::LIST.'/fee?amount='.$amount)
+                ->assertStatus(422)
+                ->assertJsonValidationErrors('amount');
+        }
     }
 
     public function test_bad_amounts_change_nothing(): void
@@ -130,7 +211,7 @@ class WithdrawalRequestTest extends TestCase
             ->assertStatus(409)
             ->assertJsonPath('errors.code.0', 'withdrawal_already_open');
 
-        $this->assertSame('45000.00', $this->balance($member));
+        $this->assertSame('44990.00', $this->balance($member));
         $this->assertDatabaseCount('withdrawal_requests', 1);
     }
 
@@ -149,7 +230,7 @@ class WithdrawalRequestTest extends TestCase
             ->assertStatus(409)
             ->assertJsonPath('errors.code.0', 'idempotency_key_reused');
 
-        $this->assertSame('45000.00', $this->balance($member));
+        $this->assertSame('44990.00', $this->balance($member));
     }
 
     public function test_a_bank_account_is_required(): void

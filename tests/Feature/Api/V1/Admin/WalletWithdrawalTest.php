@@ -300,7 +300,7 @@ class WalletWithdrawalTest extends TestCase
         $withdrawal = $this->approved();
 
         $this->assertSame(WithdrawalStatus::APPROVED, $withdrawal->status);
-        $this->assertSame('30000.00', $this->balance($withdrawal));
+        $this->assertSame('29975.00', $this->balance($withdrawal));
         $this->actingAs($this->staff(Roles::FINANCE))
             ->postJson(self::URL."/{$withdrawal->id}/approve")
             ->assertStatus(422);
@@ -343,7 +343,7 @@ class WalletWithdrawalTest extends TestCase
         $withdrawal->refresh();
         $this->assertSame(WithdrawalStatus::PAID, $withdrawal->status);
         $this->assertSame(WalletTransactionStatus::COMPLETED, $withdrawal->walletTransaction->status);
-        $this->assertSame('30000.00', $this->balance($withdrawal));
+        $this->assertSame('29975.00', $this->balance($withdrawal));
         $this->assertNull($withdrawal->open_member_id);
     }
 
@@ -357,7 +357,7 @@ class WalletWithdrawalTest extends TestCase
         $this->actingAs($this->staff(Roles::FINANCE))->postJson(self::URL."/{$withdrawal->id}/reject")->assertStatus(422);
 
         $this->assertSame(1, $this->transfersSent());
-        $this->assertSame('30000.00', $this->balance($withdrawal));
+        $this->assertSame('29975.00', $this->balance($withdrawal));
     }
 
     public function test_a_super_admin_who_approved_can_also_release(): void
@@ -501,7 +501,7 @@ class WalletWithdrawalTest extends TestCase
         $this->release($releaser, $withdrawal, $code)->assertStatus(422)->assertJsonPath('errors.code.0', 'transfer_refused');
 
         $this->assertSame(WithdrawalStatus::APPROVED, $withdrawal->fresh()->status);
-        $this->assertSame('30000.00', $this->balance($withdrawal));
+        $this->assertSame('29975.00', $this->balance($withdrawal));
     }
 
     public function test_a_timeout_never_refunds_until_paystack_has_no_record(): void
@@ -518,7 +518,7 @@ class WalletWithdrawalTest extends TestCase
         $this->artisan('withdrawals:reconcile')->assertSuccessful();
 
         $this->assertSame(WithdrawalStatus::APPROVED, $withdrawal->fresh()->status);
-        $this->assertSame('30000.00', $this->balance($withdrawal));
+        $this->assertSame('29975.00', $this->balance($withdrawal));
     }
 
     public function test_a_timed_out_transfer_that_did_arrive_is_marked_paid(): void
@@ -580,7 +580,7 @@ class WalletWithdrawalTest extends TestCase
         $withdrawal->refresh();
         $this->assertTrue($withdrawal->needs_attention);
         $this->assertSame(WithdrawalStatus::PROCESSING, $withdrawal->status);
-        $this->assertSame('30000.00', $this->balance($withdrawal));
+        $this->assertSame('29975.00', $this->balance($withdrawal));
     }
 
     public function test_a_request_cannot_be_refunded_while_paystack_holds_its_transfer(): void
@@ -599,6 +599,6 @@ class WalletWithdrawalTest extends TestCase
             ->assertStatus(409);
 
         $this->assertSame(WithdrawalStatus::PAID, $withdrawal->fresh()->status);
-        $this->assertSame('30000.00', $this->balance($withdrawal));
+        $this->assertSame('29975.00', $this->balance($withdrawal));
     }
 }

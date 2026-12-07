@@ -9,10 +9,13 @@ use App\Actions\Wallet\RequestWithdrawalAction;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Wallet\CancelWithdrawalRequest;
 use App\Http\Requests\Wallet\ListWithdrawalsRequest;
+use App\Http\Requests\Wallet\QuoteWithdrawalFeeRequest;
 use App\Http\Requests\Wallet\RequestWithdrawalRequest;
 use App\Http\Resources\WithdrawalRequestResource;
 use App\Models\User;
+use App\Models\Wallet;
 use App\Models\WithdrawalRequest;
+use App\Services\WithdrawalFeeCalculator;
 use App\Traits\ApiResponse;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -56,6 +59,23 @@ class WithdrawalController extends Controller
                 'last_page' => $withdrawals->lastPage(),
                 'total' => $withdrawals->total(),
             ],
+        );
+    }
+
+    public function fee(QuoteWithdrawalFeeRequest $request, WithdrawalFeeCalculator $fees): JsonResponse
+    {
+        /** @var User $member */
+        $member = $request->user();
+
+        $quote = $fees->quote((string) $request->validated('amount'));
+        $balance = bcadd((string) (Wallet::query()->where('member_id', $member->getKey())->value('balance') ?? '0'), '0', 2);
+
+        return $this->successResponse(
+            data: $quote + [
+                'available_balance' => $balance,
+                'sufficient' => bccomp($quote['total'], $balance, 2) <= 0,
+            ],
+            message: 'Withdrawal fee calculated successfully.',
         );
     }
 

@@ -53,8 +53,14 @@ return [
     ],
 
     'withdrawals' => [
-        // The platform pays the transfer fee, so very small withdrawals are refused
         'min_amount' => env('WITHDRAWAL_MIN_AMOUNT', '1000'),
+        // Paid by the member on top of the withdrawal. Mirrors Paystack's transfer fee; the first
+        // tier whose `up_to` is not below the amount applies, and null means no upper limit
+        'fee_tiers' => [
+            ['up_to' => '5000', 'fee' => '10'],
+            ['up_to' => '50000', 'fee' => '25'],
+            ['up_to' => null, 'fee' => '50'],
+        ],
         // Pause after a bank, email, phone or password change
         'security_hold_hours' => (int) env('WITHDRAWAL_SECURITY_HOLD_HOURS', 48),
         // How long Paystack may take to know a transfer before it counts as never sent

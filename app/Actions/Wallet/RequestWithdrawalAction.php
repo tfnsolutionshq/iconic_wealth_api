@@ -10,8 +10,10 @@ use App\Enums\WithdrawalStatus;
 use App\Exceptions\WithdrawalException;
 use App\Models\User;
 use App\Models\WithdrawalRequest;
+use App\Services\InAppNotifier;
 use App\Services\WalletLedger;
 use App\Services\WalletReferenceGenerator;
+use App\Services\WithdrawalFeeCalculator;
 use App\Services\WithdrawalAudit;
 use App\Services\WithdrawalGuard;
 use App\Services\WithdrawalNotifier;
@@ -26,6 +28,7 @@ final class RequestWithdrawalAction
     public function __construct(
         private readonly WalletLedger $ledger,
         private readonly WalletReferenceGenerator $references,
+        private readonly WithdrawalFeeCalculator $fees,
         private readonly WithdrawalGuard $guard,
         private readonly WithdrawalAudit $audit,
         private readonly WithdrawalNotifier $notifier,
@@ -34,11 +37,12 @@ final class RequestWithdrawalAction
 
     public function execute(User $member, string $amount, ?string $note = null, ?string $idempotencyKey = null): WithdrawalRequest
     {
-        $amount = bcadd($amount, '0', 2);
+        $quote = $this->fees->quote($amount);
+        $amount = $quote['amount'];
 
         $this->ledger->ensureWallet((string) $member->getKey());
 
-        $withdrawal = DB::transaction(function () use ($member, $amount, $note, $idempotencyKey): WithdrawalRequest {
+        $withdrawal = DB::transaction(function () use ($member, $quote, $amount, $note, $idempotencyKey): WithdrawalRequest {
             // Concurrent requests from one member queue up on this lock
             $wallet = $this->ledger->lockWallet((string) $member->getKey());
 
@@ -63,7 +67,8 @@ final class RequestWithdrawalAction
 
             $account = $this->guard->payableAccount(User::query()->findOrFail($member->getKey()));
 
-            $entry = $this->ledger->record($wallet, WalletTransactionType::WITHDRAWAL, $amount, WalletTransactionStatus::PENDING, [
+            // The wallet is debited the amount plus the fee; the ledger refuses when that exceeds the balance
+            $entry = $this->ledger->record($wallet, WalletTransactionType::WITHDRAWAL, $quote['total'], WalletTransactionStatus::PENDING, [
                 'reference' => $this->references->generate(),
                 'channel' => 'bank_transfer',
                 'note' => $note,
@@ -73,6 +78,7 @@ final class RequestWithdrawalAction
                 'member_id' => $member->getKey(),
                 'wallet_transaction_id' => $entry->getKey(),
                 'amount' => $amount,
+                'fee' => $quote['fee'],
                 'status' => WithdrawalStatus::REQUESTED,
                 'note' => $note,
                 'open_member_id' => $member->getKey(),
@@ -90,11 +96,13 @@ final class RequestWithdrawalAction
 
         if ($withdrawal->wasRecentlyCreated) {
             $formatted = $this->notifier->amount($withdrawal);
+            $fee = InAppNotifier::formatNaira((string) $withdrawal->fee);
+            $total = InAppNotifier::formatNaira($withdrawal->total());
             $this->notifier->member(
                 $withdrawal,
                 'withdrawal_requested',
                 'Withdrawal requested',
-                "Your withdrawal request for {$formatted} to {$withdrawal->bank_name} {$withdrawal->maskedAccountNumber()} has been submitted. If you did not make it, contact support immediately.",
+                "Your withdrawal request for {$formatted} to {$withdrawal->bank_name} {$withdrawal->maskedAccountNumber()} has been submitted. A transfer fee of {$fee} applies, so {$total} was taken from your wallet. If you did not make it, contact support immediately.",
             );
             $this->notifier->reviewers(
                 $withdrawal,

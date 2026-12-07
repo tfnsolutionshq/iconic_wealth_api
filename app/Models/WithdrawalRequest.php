@@ -23,6 +23,7 @@ class WithdrawalRequest extends Model
         'member_id',
         'wallet_transaction_id',
         'amount',
+        'fee',
         'status',
         'note',
         'open_member_id',
@@ -45,6 +46,7 @@ class WithdrawalRequest extends Model
     {
         return [
             'amount' => 'decimal:2',
+            'fee' => 'decimal:2',
             'status' => WithdrawalStatus::class,
             'needs_attention' => 'boolean',
             'release_code_attempts' => 'integer',
@@ -75,6 +77,14 @@ class WithdrawalRequest extends Model
     public function releasedBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'released_by_id');
+    }
+
+    /**
+     * What leaves the wallet: the amount the bank receives plus the member's fee.
+     */
+    public function total(): string
+    {
+        return bcadd((string) $this->amount, (string) $this->fee, 2);
     }
 
     public function maskedAccountNumber(): string

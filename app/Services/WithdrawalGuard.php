@@ -90,7 +90,7 @@ final class WithdrawalGuard
             || $entry->status !== WalletTransactionStatus::PENDING
             || $entry->member_id !== $withdrawal->member_id
             || $entry->balance_after === null
-            || bccomp((string) $entry->amount, (string) $withdrawal->amount, 2) !== 0) {
+            || bccomp((string) $entry->amount, $withdrawal->total(), 2) !== 0) {
             throw WithdrawalException::ledgerMismatch();
         }
     }
