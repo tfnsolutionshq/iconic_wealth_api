@@ -130,6 +130,7 @@ class MemberController extends Controller
                 'recent_transactions' => $actor->can(Permissions::TRANSACTIONS_VIEW_ANY)
                     ? MemberTransactionResource::collection(
                         $member->savingsContributions()
+                            ->excludingUnsubmittedTransfers()
                             ->with('savingsMonth')
                             ->latest()
                             ->limit(self::RECENT_TRANSACTIONS)
@@ -202,6 +203,7 @@ class MemberController extends Controller
         $defaulted = fn (Builder $query): Builder => $query->where('status', SavingsMonthStatus::DEFAULTED->value);
 
         $transactions = $member->savingsContributions()
+            ->excludingUnsubmittedTransfers()
             ->with('savingsMonth')
             ->when($status === 'pending', fn (Builder $query) => $query->where('status', SavingsContributionStatus::PENDING->value))
             ->when($status === 'failed', fn (Builder $query) => $query->where('status', SavingsContributionStatus::FAILED->value))

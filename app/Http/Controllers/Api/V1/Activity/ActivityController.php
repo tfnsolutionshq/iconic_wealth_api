@@ -67,6 +67,7 @@ class ActivityController extends Controller
     private function contributions(User $member, ?string $filter, ?string $search): Collection
     {
         return $member->savingsContributions()
+            ->excludingUnsubmittedTransfers()
             ->with('savingsMonth')
             ->when(
                 $filter === 'pending',

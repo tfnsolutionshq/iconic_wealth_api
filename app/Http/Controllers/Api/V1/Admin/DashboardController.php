@@ -62,6 +62,7 @@ class DashboardController extends Controller
         // ── Pending payments ──────────────────────────────────────────────────
 
         $pendingPayments = SavingsContribution::query()
+            ->excludingUnsubmittedTransfers()
             ->where('status', SavingsContributionStatus::PENDING->value)
             ->whereHas('savingsMonth', fn ($q) => $q->where('year', $year))
             ->count();
@@ -176,6 +177,7 @@ class DashboardController extends Controller
         // ── Failed payments (latest 5) ────────────────────────────────────────
 
         $failedPayments = SavingsContribution::query()
+            ->excludingUnsubmittedTransfers()
             ->where('status', SavingsContributionStatus::FAILED->value)
             ->whereHas('savingsMonth', fn ($q) => $q->where('year', $year))
             ->with(['member:id,first_name,last_name', 'savingsMonth:id,month,year'])

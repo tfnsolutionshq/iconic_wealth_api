@@ -41,7 +41,10 @@ final class VerifySavingsContributionAction
             throw new SavingsContributionNotFoundException();
         }
 
-        if ($contribution->status !== SavingsContributionStatus::PENDING) {
+        // A bank transfer is settled by an admin, so there is no Paystack transaction to ask about
+        // (decided by the transfer record, not the channel label, which a client can set freely)
+        if ($contribution->status !== SavingsContributionStatus::PENDING
+            || $contribution->bankTransfer()->exists()) {
             return $contribution->load('savingsMonth');
         }
 

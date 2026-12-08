@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Api\V1\Savings;
 
+use App\Actions\Savings\BankTransfer\CancelBankTransferAction;
+use App\Actions\Savings\BankTransfer\InitiateBankTransferAction;
+use App\Actions\Savings\BankTransfer\MarkBankTransferPaidAction;
 use App\Actions\Savings\BuildPayoutJourneyAction;
 use App\Actions\Savings\LockSavingsMonthAction;
 use App\Actions\Savings\RecordSavingsContributionAction;
@@ -11,9 +14,11 @@ use App\Actions\Savings\SetSavingsTargetAction;
 use App\Actions\Savings\VerifySavingsContributionAction;
 use App\Enums\SavingsContributionStatus;
 use App\Enums\SavingsMonthStatus;
+use App\Exceptions\BankTransferException;
 use App\Exceptions\SavingsCycleNotAssignedException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Savings\ListSavingsContributionsRequest;
+use App\Http\Requests\Savings\ManageBankTransferRequest;
 use App\Http\Requests\Savings\ListSavingsMonthsRequest;
 use App\Http\Requests\Savings\LockSavingsMonthRequest;
 use App\Http\Requests\Savings\RecordSavingsContributionRequest;
@@ -22,6 +27,7 @@ use App\Http\Requests\Savings\VerifySavingsContributionRequest;
 use App\Http\Requests\Savings\ViewSavingsSummaryRequest;
 use App\Http\Resources\SavingsContributionResource;
 use App\Http\Resources\SavingsMonthResource;
+use App\Models\BankTransferPayment;
 use App\Models\SavingsContribution;
 use App\Models\SavingsMonth;
 use App\Models\User;
@@ -117,7 +123,8 @@ class SavingsAccountController extends Controller
         $validated = $request->validated();
 
         $contributions = $member->savingsContributions()
-            ->with('savingsMonth')
+            ->excludingUnsubmittedTransfers()
+            ->with(['savingsMonth', 'bankTransfer'])
             ->when(
                 isset($validated['status']),
                 fn (Builder $query): Builder => $query->where('status', $validated['status'])
@@ -138,7 +145,8 @@ class SavingsAccountController extends Controller
                     return $query->where(function (Builder $query) use ($like): void {
                         $query->where('reference', 'like', $like)
                             ->orWhere('gateway_reference', 'like', $like)
-                            ->orWhere('channel', 'like', $like);
+                            ->orWhere('channel', 'like', $like)
+                            ->orWhereHas('bankTransfer', fn (Builder $transfer) => $transfer->where('narration_code', 'like', $like));
                     });
                 }
             )
@@ -183,10 +191,15 @@ class SavingsAccountController extends Controller
 
     public function contribute(
         RecordSavingsContributionRequest $request,
-        RecordSavingsContributionAction $action
+        RecordSavingsContributionAction $action,
+        InitiateBankTransferAction $bankTransfer
     ): JsonResponse {
         /** @var User $member */
         $member = $request->user();
+
+        if ($request->validated('method') === 'bank_transfer') {
+            return $this->startBankTransfer($member, (string) $request->validated('amount'), $bankTransfer);
+        }
 
         $result = $action->execute(
             $member,
@@ -211,6 +224,7 @@ class SavingsAccountController extends Controller
         return $this->successResponse(
             data: $this->contributionPayload($contribution) + [
                 'payment' => [
+                    'method' => 'paystack',
                     'gateway' => $contribution->channel,
                     'reference' => $contribution->reference,
                     'authorization_url' => $payment->redirectUrl,
@@ -223,6 +237,91 @@ class SavingsAccountController extends Controller
         );
     }
 
+    /**
+     * The member says they have made the bank transfer for this contribution.
+     */
+    public function markPaid(
+        ManageBankTransferRequest $request,
+        string $reference,
+        MarkBankTransferPaidAction $action
+    ): JsonResponse {
+        /** @var User $member */
+        $member = $request->user();
+
+        $payment = $action->execute($member, $this->transferIdFor($member, $reference));
+
+        return $this->successResponse(
+            data: $this->contributionPayload($this->contributionOf($payment)),
+            message: 'Thanks. We will confirm your transfer and add it to your savings once it is approved.',
+        );
+    }
+
+    /**
+     * The member cancels a bank transfer they have not yet said they paid.
+     */
+    public function cancelTransfer(
+        ManageBankTransferRequest $request,
+        string $reference,
+        CancelBankTransferAction $action
+    ): JsonResponse {
+        /** @var User $member */
+        $member = $request->user();
+
+        $payment = $action->execute($member, $this->transferIdFor($member, $reference));
+
+        return $this->successResponse(
+            data: $this->contributionPayload($this->contributionOf($payment)),
+            message: 'Bank transfer cancelled.',
+        );
+    }
+
+    private function startBankTransfer(User $member, string $amount, InitiateBankTransferAction $action): JsonResponse
+    {
+        $payment = $action->execute($member, $amount);
+        $contribution = $this->contributionOf($payment);
+
+        return $this->successResponse(
+            data: $this->contributionPayload($contribution) + [
+                'payment' => [
+                    'method' => 'bank_transfer',
+                    'gateway' => $contribution->channel,
+                    'reference' => $contribution->reference,
+                    'authorization_url' => null,
+                    'access_code' => null,
+                    'status' => SavingsContributionStatus::PENDING->value,
+                    // What the member needs to make the transfer
+                    'narration_code' => $payment->narration_code,
+                    'amount' => $payment->amount,
+                    'bank_account' => [
+                        'bank_name' => $payment->bank_name,
+                        'account_number' => $payment->account_number,
+                        'account_name' => $payment->account_name,
+                    ],
+                ],
+            ],
+            message: 'Transfer the exact amount to the account shown and use the narration code as your payment narration. Then confirm that you have paid.',
+            code: Response::HTTP_CREATED,
+        );
+    }
+
+    private function contributionOf(BankTransferPayment $payment): SavingsContribution
+    {
+        return $payment->contribution->load(['savingsMonth', 'bankTransfer']);
+    }
+
+    /**
+     * The member's own bank transfer for a contribution reference. A reference
+     * that is not theirs, or was paid through Paystack, is simply not found.
+     */
+    private function transferIdFor(User $member, string $reference): string
+    {
+        $id = BankTransferPayment::query()
+            ->where('member_id', $member->getKey())
+            ->whereHas('contribution', fn (Builder $query) => $query->where('reference', $reference))
+            ->value('id');
+
+        return $id ?? throw BankTransferException::notFound();
+    }
     public function verify(
         VerifySavingsContributionRequest $request,
         string $reference,

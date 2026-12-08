@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace App\Actions\Savings;
 
+use App\Enums\BankTransferStatus;
 use App\Enums\SavingsContributionStatus;
 use App\Enums\SavingsLockType;
 use App\Enums\SavingsMonthStatus;
+use App\Models\BankTransferPayment;
 use App\Models\SavingsMonth;
 use App\Models\User;
 use App\Services\AuditLogger;
@@ -15,6 +17,7 @@ use App\Services\SavingsPeriodResolver;
 use App\Services\SavingsSettings;
 use App\Support\SavingsCycle;
 use DateTimeInterface;
+use Illuminate\Support\Collection;
 
 /**
  * Closes every savings month whose deadline has passed.
@@ -58,8 +61,16 @@ final class AutoLockSavingsMonthsAction
 
         $locked = 0;
         $defaulted = 0;
+        $awaitingTransfers = $this->transfersAwaitingApproval();
 
         foreach ($months as $savingsMonth) {
+            // The member paid by bank transfer before the deadline and an admin has yet to approve it
+            if ($awaitingTransfers->get((string) $savingsMonth->getKey())?->contains(
+                fn (BankTransferPayment $payment): bool => $payment->marked_paid_at->lt($savingsMonth->deadline())
+            )) {
+                continue;
+            }
+
             $globalMinimum = $this->settings->minimumPerPayment((int) $savingsMonth->year);
             if ($savingsMonth->minimumMet($globalMinimum)) {
                 $status = SavingsMonthStatus::LOCKED;
@@ -130,6 +141,23 @@ final class AutoLockSavingsMonthsAction
         $defaulted += $this->recordSkippedMonths($now);
 
         return ['locked' => $locked, 'defaulted' => $defaulted];
+    }
+
+    /**
+     * Bank transfers the member has marked as paid that an admin has not yet
+     * approved, grouped by the savings month they were made for.
+     *
+     * @return Collection<string, Collection<int, BankTransferPayment>>
+     */
+    private function transfersAwaitingApproval(): Collection
+    {
+        return BankTransferPayment::query()
+            ->where('status', BankTransferStatus::AWAITING_APPROVAL->value)
+            ->whereNotNull('marked_paid_at')
+            ->with('contribution:id,savings_month_id')
+            ->get()
+            ->filter(fn (BankTransferPayment $payment): bool => $payment->contribution !== null)
+            ->groupBy(fn (BankTransferPayment $payment): string => (string) $payment->contribution->savings_month_id);
     }
 
     /**

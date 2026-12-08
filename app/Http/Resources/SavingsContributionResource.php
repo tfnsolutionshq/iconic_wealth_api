@@ -32,6 +32,13 @@ class SavingsContributionResource extends JsonResource
             'status_label' => $contribution->status->label(),
             'gateway_reference' => $contribution->gateway_reference,
             'confirmed_at' => $contribution->confirmed_at?->toIso8601String(),
+            // Only on lists that load it. Null for a payment made through Paystack.
+            'bank_transfer' => $this->whenLoaded('bankTransfer', fn (): ?array => $contribution->bankTransfer === null ? null : [
+                'id' => $contribution->bankTransfer->id,
+                'narration_code' => $contribution->bankTransfer->narration_code,
+                'status' => $contribution->bankTransfer->status->value,
+                'status_label' => $contribution->bankTransfer->status->label(),
+            ]),
             'savings_month' => $contribution->savingsMonth === null ? null : [
                 'id' => $contribution->savingsMonth->id,
                 'period' => $contribution->savingsMonth->period,

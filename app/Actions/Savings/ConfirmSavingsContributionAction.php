@@ -9,6 +9,7 @@ use App\Enums\SavingsContributionStatus;
 use App\Models\SavingsContribution;
 use App\Services\AuditLogger;
 use App\Services\InAppNotifier;
+use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -31,8 +32,9 @@ final class ConfirmSavingsContributionAction
         SavingsContribution $contribution,
         ?string $gatewayReference = null,
         string $source = 'verify',
+        ?CarbonInterface $asOf = null,
     ): SavingsContribution {
-        return DB::transaction(function () use ($contribution, $gatewayReference, $source): SavingsContribution {
+        return DB::transaction(function () use ($contribution, $gatewayReference, $source, $asOf): SavingsContribution {
             $contribution = $this->lock($contribution);
 
             if ($contribution->status !== SavingsContributionStatus::PENDING) {
@@ -48,7 +50,7 @@ final class ConfirmSavingsContributionAction
             $paid = (string) $contribution->amount;
             $paidNet = (string) $contribution->net_amount;
 
-            $contribution = $this->allocator->execute($contribution);
+            $contribution = $this->allocator->execute($contribution, $asOf);
 
             $this->auditLogger->log($contribution->member, 'savings.contribution.confirmed', $contribution, [
                 'reference' => $contribution->reference,

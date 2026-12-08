@@ -55,6 +55,7 @@ class TransactionController extends Controller
         // ── Savings contributions ────────────────────────────────────────────
         if ($type === 'all' || $type === 'contributions') {
             $contributions = SavingsContribution::query()
+                ->excludingUnsubmittedTransfers()
                 ->with(['member:id,member_id,first_name,last_name', 'savingsMonth:id,month,year,status'])
                 ->when($dateFrom, fn (Builder $q) => $q->where('created_at', '>=', $dateFrom))
                 ->when($search, function (Builder $q) use ($search): void {

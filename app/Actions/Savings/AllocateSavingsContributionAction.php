@@ -16,6 +16,7 @@ use App\Services\InAppNotifier;
 use App\Services\SavingsPeriodResolver;
 use App\Services\SavingsSettings;
 use App\Support\SavingsCycle;
+use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -29,6 +30,11 @@ use Illuminate\Support\Facades\DB;
  * month takes up to the cycle minimum and locks when it reaches it, and
  * whatever is left goes to the current month. The original contribution keeps
  * the platform charge and the first share; later shares are child records.
+ *
+ * "Now" is normally the moment of settlement. A payment the member made earlier
+ * but that was only approved later (a manual bank transfer) passes $asOf, the
+ * moment the member paid, so the split and the payment date follow when they
+ * actually paid rather than when it was approved.
  */
 final class AllocateSavingsContributionAction
 {
@@ -40,9 +46,11 @@ final class AllocateSavingsContributionAction
     ) {
     }
 
-    public function execute(SavingsContribution $contribution): SavingsContribution
+    public function execute(SavingsContribution $contribution, ?CarbonInterface $asOf = null): SavingsContribution
     {
-        return DB::transaction(function () use ($contribution): SavingsContribution {
+        $at = $asOf ?? now();
+
+        return DB::transaction(function () use ($contribution, $asOf, $at): SavingsContribution {
             /** @var SavingsContribution $contribution */
             $contribution = SavingsContribution::query()
                 ->lockForUpdate()
@@ -53,7 +61,7 @@ final class AllocateSavingsContributionAction
 
             $contribution->forceFill([
                 'status' => SavingsContributionStatus::CONFIRMED,
-                'confirmed_at' => now(),
+                'confirmed_at' => $at,
             ])->save();
 
             $month = $contribution->savingsMonth;
@@ -64,11 +72,11 @@ final class AllocateSavingsContributionAction
 
             $total = (string) $contribution->net_amount;
 
-            $isCatchingUp = $this->periods->isCatchUpOpen((int) $month->year)
+            $isCatchingUp = $this->periods->isCatchUpOpen((int) $month->year, $asOf)
                 && ! $this->periods->isSynced($member, $contribution->getKey());
 
             $months = $isCatchingUp
-                ? $this->splitAcrossMonths($member, $contribution, (int) $month->year)
+                ? $this->splitAcrossMonths($member, $contribution, (int) $month->year, $at)
                 : collect([$month]);
 
             $this->notify($member, $contribution->refresh(), $months, $total);
@@ -80,9 +88,9 @@ final class AllocateSavingsContributionAction
     /**
      * @return Collection<int, SavingsMonth> the months that received money
      */
-    private function splitAcrossMonths(User $member, SavingsContribution $contribution, int $year): Collection
+    private function splitAcrossMonths(User $member, SavingsContribution $contribution, int $year, CarbonInterface $at): Collection
     {
-        $current = min((int) now()->format('n'), SavingsCycle::LAST_MONTH);
+        $current = min((int) $at->format('n'), SavingsCycle::LAST_MONTH);
         $minimum = $this->settings->minimumPerPayment($year);
         $remaining = (string) $contribution->net_amount;
         $shares = [];
@@ -111,7 +119,7 @@ final class AllocateSavingsContributionAction
             $needed = bcsub($minimum, $saved, 2);
 
             if (bccomp($needed, '0', 2) <= 0) {
-                $this->lock($member, $month, $contribution);
+                $this->lock($member, $month, $contribution, $at);
 
                 continue;
             }
@@ -125,7 +133,7 @@ final class AllocateSavingsContributionAction
             $this->recordShare($contribution, $share['month'], $share['amount'], $index);
 
             if ($share['month']->status !== SavingsMonthStatus::LOCKED && $share['fills']) {
-                $this->lock($member, $share['month'], $contribution);
+                $this->lock($member, $share['month'], $contribution, $at);
             } elseif ($share['month']->status !== SavingsMonthStatus::LOCKED) {
                 $share['month']->forceFill(['status' => SavingsMonthStatus::OPEN])->save();
             }
@@ -182,12 +190,12 @@ final class AllocateSavingsContributionAction
         ]);
     }
 
-    private function lock(User $member, SavingsMonth $month, SavingsContribution $contribution): void
+    private function lock(User $member, SavingsMonth $month, SavingsContribution $contribution, CarbonInterface $at): void
     {
         $month->forceFill([
             'status' => SavingsMonthStatus::LOCKED,
             'lock_type' => SavingsLockType::AUTO,
-            'locked_at' => now(),
+            'locked_at' => $at,
         ])->save();
 
         $this->auditLogger->log($member, 'savings.month.catch_up_locked', $month, [

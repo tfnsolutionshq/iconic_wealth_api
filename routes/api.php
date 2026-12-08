@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 use App\Http\Controllers\Api\V1\Admin\AuditLogController;
+use App\Http\Controllers\Api\V1\Admin\BankTransferController as AdminBankTransferController;
+use App\Http\Controllers\Api\V1\Savings\BankTransferController;
 use App\Http\Controllers\Api\V1\Admin\BankController;
 use App\Http\Controllers\Api\V1\Admin\InterestConfigController;
 use App\Http\Controllers\Api\V1\Admin\PaystackBalanceController;
@@ -88,6 +90,33 @@ Route::prefix('v1')->group(function (): void {
             Route::post('contributions/{reference}/verify', [SavingsAccountController::class, 'verify'])
                 ->where('reference', '[A-Za-z0-9\-]+')
                 ->name('savings.contributions.verify');
+
+            // A contribution paid by bank transfer (method "bank_transfer" on the store route above)
+            Route::post('contributions/{reference}/paid', [SavingsAccountController::class, 'markPaid'])
+                ->where('reference', '[A-Za-z0-9\-]+')
+                ->middleware('throttle:30,1,bank-transfer-paid')
+                ->name('savings.contributions.paid');
+            Route::post('contributions/{reference}/cancel', [SavingsAccountController::class, 'cancelTransfer'])
+                ->where('reference', '[A-Za-z0-9\-]+')
+                ->middleware('throttle:30,1,bank-transfer-cancel')
+                ->name('savings.contributions.cancel');
+
+            // The standalone bank-transfer endpoints: kept, but contributions now covers both methods
+            Route::prefix('bank-transfers')->group(function (): void {
+                // Deprecated: the list is GET savings/contributions. Kept so existing callers keep working.
+                Route::get('/', [BankTransferController::class, 'index'])->name('savings.bank-transfers.index');
+                Route::post('/', [BankTransferController::class, 'store'])
+                    ->middleware('throttle:20,1,bank-transfer-start')
+                    ->name('savings.bank-transfers.store');
+                Route::post('{payment}/paid', [BankTransferController::class, 'paid'])
+                    ->whereUuid('payment')
+                    ->middleware('throttle:30,1,bank-transfer-paid')
+                    ->name('savings.bank-transfers.paid');
+                Route::post('{payment}/cancel', [BankTransferController::class, 'cancel'])
+                    ->whereUuid('payment')
+                    ->middleware('throttle:30,1,bank-transfer-cancel')
+                    ->name('savings.bank-transfers.cancel');
+            });
         });
 
         Route::get('activity', [ActivityController::class, 'index'])->name('activity.index');
@@ -191,6 +220,24 @@ Route::prefix('v1')->group(function (): void {
                     ->middleware('throttle:30,1,withdrawal-verify')
                     ->name('admin.wallet-withdrawals.verify');
             });
+
+            Route::prefix('bank-transfers')->group(function (): void {
+                Route::get('/', [AdminBankTransferController::class, 'index'])->name('admin.bank-transfers.index');
+                Route::post('{payment}/approve', [AdminBankTransferController::class, 'approve'])
+                    ->whereUuid('payment')
+                    ->middleware('throttle:30,1,bank-transfer-review')
+                    ->name('admin.bank-transfers.approve');
+                Route::post('{payment}/reject', [AdminBankTransferController::class, 'reject'])
+                    ->whereUuid('payment')
+                    ->middleware('throttle:30,1,bank-transfer-review')
+                    ->name('admin.bank-transfers.reject');
+            });
+
+            Route::get('settings/company-bank-account', [AdminBankTransferController::class, 'showAccount'])
+                ->name('admin.settings.company-bank-account.show');
+            Route::put('settings/company-bank-account', [AdminBankTransferController::class, 'updateAccount'])
+                ->middleware('throttle:10,1,company-bank-account')
+                ->name('admin.settings.company-bank-account.update');
 
             Route::get('members', [MemberController::class, 'index'])->name('admin.members.index');
             Route::post('members', [MemberController::class, 'store'])->name('admin.members.store');

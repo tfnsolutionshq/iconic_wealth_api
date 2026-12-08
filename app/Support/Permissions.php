@@ -117,6 +117,14 @@ final class Permissions
 
     public const REPORTS_VIEW_ANY = 'reports:view-any';
 
+    public const BANK_TRANSFERS_VIEW_ANY = 'bank-transfers:view-any';
+
+    /** Approving or rejecting a member's manual bank transfer. */
+    public const BANK_TRANSFERS_APPROVE = 'bank-transfers:approve';
+
+    /** Changing the company bank account members transfer to. */
+    public const BANK_TRANSFERS_CONFIGURE = 'bank-transfers:configure';
+
     /**
      * @return list<string>
      */
@@ -168,6 +176,22 @@ final class Permissions
             self::TESTIMONIALS_DELETE,
             self::TESTIMONIALS_PUBLISH,
             self::REPORTS_VIEW_ANY,
+            self::BANK_TRANSFERS_VIEW_ANY,
+            self::BANK_TRANSFERS_APPROVE,
+            self::BANK_TRANSFERS_CONFIGURE,
+        ];
+    }
+
+    /**
+     * Reviewing and approving members' manual bank transfers.
+     *
+     * @return list<string>
+     */
+    public static function bankTransferReview(): array
+    {
+        return [
+            self::BANK_TRANSFERS_VIEW_ANY,
+            self::BANK_TRANSFERS_APPROVE,
         ];
     }
 

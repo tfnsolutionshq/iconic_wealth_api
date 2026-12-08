@@ -43,6 +43,8 @@ class RolePermissionSeeder extends Seeder
                 Permissions::STAFF_CREATE,
                 Permissions::STAFF_ASSIGN_ROLE,
                 Permissions::WALLET_MANAGE_WITHDRAWALS,
+                ...Permissions::bankTransferReview(),
+                Permissions::BANK_TRANSFERS_CONFIGURE,
                 Permissions::NOTIFICATION_SETTINGS_VIEW,
                 Permissions::NOTIFICATION_SETTINGS_UPDATE,
                 Permissions::NOTIFICATIONS_ANNOUNCE,
@@ -58,6 +60,7 @@ class RolePermissionSeeder extends Seeder
                 Permissions::INTEREST_DISBURSE,
                 Permissions::PAYOUT_ACCOUNT_VIEW_ANY,
                 Permissions::WALLET_MANAGE_WITHDRAWALS,
+                ...Permissions::bankTransferReview(),
             ],
             Roles::SUPPORT => [
                 ...Permissions::memberReadOnly(),
