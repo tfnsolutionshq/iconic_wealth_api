@@ -47,7 +47,7 @@ final class CalculateInterestAction
             $memberRows = [];
 
             foreach ($members as $member) {
-                $eval = $this->evaluateMember($member, $interestConfig);
+                $eval = $this->evaluateMember($member, (int) $interestConfig->year, (bool) $interestConfig->proportional_basis);
                 $isForfeited = $eval['forfeiture_reason'] !== null;
 
                 if (! $isForfeited) {
@@ -214,11 +214,11 @@ final class CalculateInterestAction
      *
      * @return array{contributions: string, amount_months: string, forfeiture_type: ?string, forfeiture_reason: ?string}
      */
-    private function evaluateMember(User $member, InterestConfig $config): array
+    public function evaluateMember(User $member, int $year, bool $proportionalBasis): array
     {
         $months = SavingsMonth::query()
             ->where('member_id', $member->id)
-            ->where('year', $config->year)
+            ->where('year', $year)
             ->orderBy('month')
             ->with(['contributions' => fn ($q) => $q->where('status', SavingsContributionStatus::CONFIRMED->value)])
             ->get();
@@ -253,7 +253,7 @@ final class CalculateInterestAction
 
             $total = bcadd($total, $monthSaved, 2);
 
-            if (! $config->proportional_basis) {
+            if (! $proportionalBasis) {
                 continue;
             }
 

@@ -46,8 +46,25 @@ final class InterestEligibilityResolver
             );
         }
 
+        return $this->provisional($config, $memberId, $year, $totalSaved, $defaultedReason);
+    }
+
+    /**
+     * The verdict from the criteria alone, ignoring any calculated entry. With no
+     * configuration yet, only the savings criteria can be applied.
+     *
+     * @param  InterestConfig|null  $config  with `selectedMembers` and `ranges`
+     * @return array{status: string, label: string, reason: ?string}
+     */
+    public function provisional(
+        ?InterestConfig $config,
+        string $memberId,
+        int $year,
+        string $totalSaved,
+        ?string $defaultedReason,
+    ): array {
         // Criteria A: Admin selected specific members (applies_to: selected)
-        if ($config->applies_to === 'selected' && ! $config->selectedMembers->contains('id', $memberId)) {
+        if ($config?->applies_to === 'selected' && ! $config->selectedMembers->contains('id', $memberId)) {
             return $this->verdict(false, 'Not in selected members list');
         }
 
@@ -57,7 +74,7 @@ final class InterestEligibilityResolver
         }
 
         // Criteria C: Range minimum threshold (if rate_type === 'range')
-        if ($config->rate_type === 'range' && $config->ranges->isNotEmpty()) {
+        if ($config?->rate_type === 'range' && $config->ranges->isNotEmpty()) {
             $lowestFrom = (string) $config->ranges->min('from_amount');
 
             if (bccomp($totalSaved, $lowestFrom, 2) < 0) {
@@ -66,7 +83,7 @@ final class InterestEligibilityResolver
         }
 
         // Criteria D: Proportional basis rule
-        if ($config->proportional_basis && $defaultedReason !== null) {
+        if (($config?->proportional_basis ?? true) && $defaultedReason !== null) {
             return $this->verdict(false, $defaultedReason);
         }
 

@@ -7,6 +7,7 @@ namespace App\Http\Controllers\Api\V1\Savings;
 use App\Actions\Savings\BankTransfer\CancelBankTransferAction;
 use App\Actions\Savings\BankTransfer\InitiateBankTransferAction;
 use App\Actions\Savings\BankTransfer\MarkBankTransferPaidAction;
+use App\Actions\Savings\BuildInterestEligibilityAction;
 use App\Actions\Savings\BuildPayoutJourneyAction;
 use App\Actions\Savings\LockSavingsMonthAction;
 use App\Actions\Savings\RecordSavingsContributionAction;
@@ -49,7 +50,8 @@ class SavingsAccountController extends Controller
         ViewSavingsSummaryRequest $request,
         SavingsPeriodResolver $periods,
         SavingsSettings $settings,
-        BuildPayoutJourneyAction $journey
+        BuildPayoutJourneyAction $journey,
+        BuildInterestEligibilityAction $eligibility
     ): JsonResponse {
         /** @var User $member */
         $member = $request->user();
@@ -72,6 +74,7 @@ class SavingsAccountController extends Controller
                     : (new SavingsMonthResource($activeMonth))->resolve(),
                 'next_period' => $nextPeriod,
                 'summary' => $this->summary($member, $year),
+                'interest_eligibility' => $eligibility->execute($member, $year),
                 'payout_journey' => $journey->execute($member, $year, $cycleYear),
                 'settings' => [
                     'minimum_per_payment' => $settings->minimumPerPayment($cycleYear),
