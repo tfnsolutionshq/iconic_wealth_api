@@ -4,12 +4,39 @@ declare(strict_types=1);
 
 namespace Tests\Unit;
 
+use App\Models\SavingsCycle as SavingsCycleModel;
 use App\Support\SavingsCycle;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
-use PHPUnit\Framework\TestCase;
+use Tests\TestCase;
 
 class SavingsCycleTest extends TestCase
 {
+    use RefreshDatabase;
+
+    public function test_the_lock_day_set_on_the_cycle_is_used(): void
+    {
+        $this->assertSame(5, SavingsCycle::lockDay(2026));
+
+        $cycle = SavingsCycleModel::query()->create([
+            'year' => 2026,
+            'payout_date' => '2026-12-14',
+            'lock_day' => 12,
+        ]);
+
+        $this->assertSame('2026-07-12 00:00:00', SavingsCycle::deadline(2026, 6)->toDateTimeString());
+        $this->assertSame([2026, 5], SavingsCycle::lastLockablePeriod(Carbon::create(2026, 7, 11, 23)));
+        $this->assertSame([2026, 6], SavingsCycle::lastLockablePeriod(Carbon::create(2026, 7, 12)));
+
+        // November's deadline falls in December and belongs to its own cycle year
+        $this->assertSame([2026, 10], SavingsCycle::lastLockablePeriod(Carbon::create(2026, 12, 11)));
+        $this->assertSame('2027-02-05 00:00:00', SavingsCycle::deadline(2027, 1)->toDateTimeString());
+
+        $cycle->update(['lock_day' => 20]);
+
+        $this->assertSame('2026-07-20 00:00:00', SavingsCycle::deadline(2026, 6)->toDateTimeString());
+    }
+
     public function test_december_is_not_a_saving_month(): void
     {
         $this->assertTrue(SavingsCycle::isSavingMonth(1));

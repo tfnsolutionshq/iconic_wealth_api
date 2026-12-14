@@ -24,7 +24,7 @@ use Illuminate\Support\Facades\DB;
  * Settles a confirmed savings contribution onto the member's savings months.
  *
  * A member in sync saves into the month the payment was made for, which stays
- * open until locked manually or on the 5th of the following month.
+ * open until locked manually or on the cycle's lock day of the following month.
  *
  * A member catching up has the payment split from January onwards: each past
  * month takes up to the cycle minimum and locks when it reaches it, and

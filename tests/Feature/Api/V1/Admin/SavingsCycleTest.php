@@ -118,6 +118,39 @@ class SavingsCycleTest extends TestCase
         ]);
     }
 
+    public function test_lock_day_defaults_to_the_fifth_and_can_be_set(): void
+    {
+        $superAdmin = $this->staffWithRole(Roles::SUPER_ADMIN);
+
+        $this->authed($superAdmin)
+            ->postJson(self::INDEX_URL, $this->payload())
+            ->assertOk()
+            ->assertJsonPath('data.lock_day', 5);
+
+        $this->authed($superAdmin)
+            ->postJson(self::INDEX_URL, $this->payload(['lock_day' => 10]))
+            ->assertOk()
+            ->assertJsonPath('data.lock_day', 10);
+
+        // Saving without it keeps the chosen day
+        $this->authed($superAdmin)
+            ->postJson(self::INDEX_URL, $this->payload())
+            ->assertOk()
+            ->assertJsonPath('data.lock_day', 10);
+    }
+
+    public function test_lock_day_must_exist_in_every_month(): void
+    {
+        $superAdmin = $this->staffWithRole(Roles::SUPER_ADMIN);
+
+        foreach ([0, 29, 'fifth'] as $invalid) {
+            $this->authed($superAdmin)
+                ->postJson(self::INDEX_URL, $this->payload(['lock_day' => $invalid]))
+                ->assertStatus(422)
+                ->assertJsonValidationErrors('lock_day');
+        }
+    }
+
     public function test_admin_can_create_a_savings_cycle(): void
     {
         $admin = $this->staffWithRole(Roles::ADMIN);

@@ -9,7 +9,7 @@ namespace App\Enums;
  *
  * A month is created as AWAITING_TARGET, becomes OPEN once a target is set,
  * and is closed either as LOCKED (target met) or DEFAULTED (target not met)
- * — manually by the member or automatically on the 5th of the following month.
+ * — manually by the member or automatically on the cycle's lock day of the following month.
  */
 enum SavingsMonthStatus: string
 {

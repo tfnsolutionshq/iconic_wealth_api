@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Models;
 
 use App\Enums\SavingsRule;
+use App\Services\SavingsLockDays;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -22,6 +23,7 @@ class SavingsCycle extends Model
         'minimum_per_payment',
         'platform_charge_per_payment',
         'mid_year_cutoff_month',
+        'lock_day',
         'payout_date',
         'created_by_id',
         'updated_by_id',
@@ -36,8 +38,17 @@ class SavingsCycle extends Model
             'year'                        => 'integer',
             'minimum_per_payment'         => 'decimal:2',
             'platform_charge_per_payment' => 'decimal:2',
+            'lock_day'                    => 'integer',
             'payout_date'                 => 'date:Y-m-d',
         ];
+    }
+
+    protected static function booted(): void
+    {
+        $flush = fn () => app(SavingsLockDays::class)->flush();
+
+        static::saved($flush);
+        static::deleted($flush);
     }
 
     public function createdBy(): BelongsTo

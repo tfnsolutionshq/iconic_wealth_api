@@ -26,6 +26,7 @@ class SavingsCycleResource extends JsonResource
             'minimum_per_payment'         => (string) $cycle->minimum_per_payment,
             'platform_charge_per_payment' => (string) $cycle->platform_charge_per_payment,
             'mid_year_cutoff_month'       => $cycle->mid_year_cutoff_month,
+            'lock_day'                    => $cycle->lock_day,
             'payout_date'                 => $cycle->payout_date?->toDateString(),
             'created_by'                  => $cycle->createdBy === null ? null : [
                 'id'        => $cycle->createdBy->id,

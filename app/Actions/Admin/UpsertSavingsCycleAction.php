@@ -10,6 +10,7 @@ use App\Models\SavingsCycle;
 use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\InAppNotifier;
+use App\Support\SavingsCycle as SavingsCycleHelper;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -40,6 +41,8 @@ final class UpsertSavingsCycleAction
                 'platform_charge_per_payment' => bcadd((string) $data['platform_charge_per_payment'], '0', 2),
                 'mid_year_cutoff_month'       => $this->normalizeMonth((string) $data['mid_year_cutoff_month']),
                 'payout_date'                 => Carbon::parse((string) $data['payout_date'])->toDateString(),
+                // Omitting it keeps the saved day, so it is never reset by accident
+                'lock_day'                    => (int) ($data['lock_day'] ?? $existing?->lock_day ?? SavingsCycleHelper::DEFAULT_LOCK_DAY),
             ];
 
             if ($existing === null) {
@@ -48,7 +51,7 @@ final class UpsertSavingsCycleAction
                     'updated_by_id' => $actor->getKey(),
                 ]));
 
-                $this->auditLogger->log($actor, 'savings-cycle.created', $cycle, ['year' => $year]);
+                $this->auditLogger->log($actor, 'savings-cycle.created', $cycle, ['year' => $year, 'lock_day' => $cycle->lock_day]);
 
                 $this->assignPendingMembers($cycle);
             } else {
@@ -58,7 +61,7 @@ final class UpsertSavingsCycleAction
 
                 $cycle = $existing;
 
-                $this->auditLogger->log($actor, 'savings-cycle.updated', $cycle, ['year' => $year]);
+                $this->auditLogger->log($actor, 'savings-cycle.updated', $cycle, ['year' => $year, 'lock_day' => $cycle->lock_day]);
             }
 
             $newPayoutDate = $cycle->payout_date->toDateString();

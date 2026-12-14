@@ -5,16 +5,18 @@ declare(strict_types=1);
 namespace App\Support;
 
 use App\Enums\SavingsRule;
+use App\Services\SavingsLockDays;
 use Carbon\CarbonImmutable;
 use DateTimeInterface;
 use Illuminate\Support\Carbon;
 
 /**
- * Pure calendar helpers for the cooperative savings cycle.
+ * Calendar helpers for the cooperative savings cycle.
  *
  * The cycle runs January–November; December is the payout month and never
- * accepts savings. A month stays open for contributions until the 5th of the
- * following month, after which it is closed automatically.
+ * accepts savings. A month stays open for contributions until the lock day of
+ * the following month, after which it is closed automatically. The admin sets
+ * the lock day on each year's savings cycle.
  */
 final class SavingsCycle
 {
@@ -22,8 +24,15 @@ final class SavingsCycle
 
     public const LAST_MONTH = 11;
 
-    // TEMPORARY: moved from 5 to 12 for team testing in December 2026. Revert to 5 afterwards.
-    public const LOCK_DAY = 12;
+    public const DEFAULT_LOCK_DAY = 5;
+
+    /**
+     * The lock day of the given cycle year.
+     */
+    public static function lockDay(int $year): int
+    {
+        return app(SavingsLockDays::class)->forYear($year);
+    }
 
     public static function isSavingMonth(int $month): bool
     {
@@ -76,32 +85,29 @@ final class SavingsCycle
     /**
      * The most recent saving month whose deadline has already passed.
      *
-     * A month stays open until 00:00 on the 5th of the following month, so on
-     * the 4th of July the last closed month is still May.
+     * A month stays open until 00:00 on the lock day of the following month, so
+     * with a lock day of 5 the last closed month on the 4th of July is still May.
      *
      * @return array{0: int, 1: int} [year, month]
      */
     public static function lastLockablePeriod(DateTimeInterface $now): array
     {
-        $year = (int) $now->format('Y');
-        $month = (int) $now->format('n');
+        $previous = self::previousPeriod((int) $now->format('Y'), (int) $now->format('n'));
 
-        $boundary = (int) $now->format('j') >= self::LOCK_DAY
-            ? [$year, $month]
-            : self::previousPeriod($year, $month);
-
-        return self::previousPeriod($boundary[0], $boundary[1]);
+        return (int) $now->format('j') >= self::lockDay($previous[0])
+            ? $previous
+            : self::previousPeriod(...$previous);
     }
 
     /**
-     * The moment a month is closed automatically: 00:00 on the 5th of the
-     * following month.
+     * The moment a month is closed automatically: 00:00 on its cycle's lock day
+     * in the following month.
      */
     public static function deadline(int $year, int $month): CarbonImmutable
     {
         return CarbonImmutable::create($year, $month, 1)
             ->addMonthNoOverflow()
-            ->setDay(self::LOCK_DAY)
+            ->setDay(self::lockDay($year))
             ->startOfDay();
     }
 

@@ -27,6 +27,8 @@ class UpsertSavingsCycleRequest extends FormRequest
             'platform_charge_per_payment' => ['required', 'numeric', 'gte:0', 'max:1000000000'],
             'mid_year_cutoff_month'       => ['required', 'string', Rule::in(SavingsRule::MONTHS)],
             'payout_date'                 => ['required', 'date'],
+            // Capped at 28 so the day exists in every month
+            'lock_day'                    => ['sometimes', 'integer', 'between:1,28'],
         ];
     }
 

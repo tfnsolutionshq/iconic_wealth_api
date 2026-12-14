@@ -186,7 +186,7 @@ final class SavingsPeriodResolver
     }
 
     /**
-     * Whether a month is protected from 5th-of-the-month auto-defaulting.
+     * Whether a month is protected from lock-day auto-defaulting.
      */
     public function isProtectedFromDefault(User $member, int $year, int $month, ?DateTimeInterface $now = null): bool
     {

@@ -278,7 +278,8 @@ final class CalculateInterestAction
                 'contributions'     => $total,
                 'amount_months'     => $amountMonths,
                 'forfeiture_type'   => 'late',
-                'forfeiture_reason' => 'Paid '.$this->formatMonthList($lateMonths).' after the 5th',
+                'forfeiture_reason' => 'Paid '.$this->formatMonthList($lateMonths).' after the '
+                    .SavingsCycle::deadline($year, $lateMonths[0])->format('jS'),
             ];
         }
 
