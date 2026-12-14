@@ -41,11 +41,7 @@ final class BuildInterestEligibilityAction
             InterestConfigStatus::COMPLETED,
         ], true);
 
-        $evaluation = $this->calculator->evaluateMember(
-            $member,
-            $year,
-            (bool) ($config?->proportional_basis ?? true),
-        );
+        $evaluation = $this->calculator->evaluateMember($member, $year);
 
         $verdict = $isFinal
             ? $this->resolver->resolve(
@@ -55,6 +51,7 @@ final class BuildInterestEligibilityAction
                 $year,
                 $evaluation['contributions'],
                 $evaluation['forfeiture_reason'],
+                $evaluation['interest_contributions'],
             )
             : $this->resolver->provisional(
                 $config,
@@ -62,6 +59,7 @@ final class BuildInterestEligibilityAction
                 $year,
                 $evaluation['contributions'],
                 $evaluation['forfeiture_reason'],
+                $evaluation['interest_contributions'],
             );
 
         return [

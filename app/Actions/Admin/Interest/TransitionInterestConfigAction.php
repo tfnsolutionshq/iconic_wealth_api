@@ -227,9 +227,9 @@ final class TransitionInterestConfigAction
         $interestConfig->loadMissing('ranges');
 
         DB::transaction(function () use ($entry, $interestConfig, $actor): void {
-            $appliedRate = InterestRangeHelper::resolveRateForAmount((string) $entry->total_contributions, $interestConfig);
+            $appliedRate = InterestRangeHelper::resolveRateForAmount($entry->interestBase(), $interestConfig);
 
-            $rawInterest = InterestFormula::interest((string) $entry->amount_months, $appliedRate);
+            $rawInterest = InterestFormula::interest((string) $entry->amount_months, $appliedRate, (int) $interestConfig->year);
 
             $entry->update([
                 'status'                  => InterestEntryStatus::EXCEPTION,
@@ -368,7 +368,9 @@ final class TransitionInterestConfigAction
     private function assertCurrentFormula(InterestConfig $interestConfig): void
     {
         abort_if(
-            $interestConfig->entries()->whereNull('amount_months')->exists(),
+            $interestConfig->entries()
+                ->where(fn ($query) => $query->whereNull('amount_months')->orWhereNull('interest_contributions'))
+                ->exists(),
             Response::HTTP_UNPROCESSABLE_ENTITY,
             'These figures were calculated with the previous interest formula. Calculate again first (a submitted configuration must be returned before recalculating).'
         );

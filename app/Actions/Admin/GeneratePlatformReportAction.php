@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace App\Actions\Admin;
 
+use App\Actions\Admin\Interest\CalculateInterestAction;
 use App\Enums\InterestConfigStatus;
 use App\Enums\SavingsContributionStatus;
 use App\Enums\SavingsMonthStatus;
 use App\Enums\SavingsRule;
 use App\Models\InterestConfig;
 use App\Models\SavingsContribution;
+use App\Models\SavingsCycle as SavingsCycleModel;
 use App\Models\SavingsMonth;
 use App\Models\User;
 use App\Services\InterestEligibilityResolver;
@@ -21,6 +23,7 @@ class GeneratePlatformReportAction
 {
     public function __construct(
         private readonly InterestEligibilityResolver $eligibility,
+        private readonly CalculateInterestAction $calculator,
     ) {
     }
 
@@ -120,6 +123,10 @@ class GeneratePlatformReportAction
         $globalEligibleCount = 0;
         $globalForfeitedCount = 0;
 
+        // Members only need evaluating when a default limit or a minimum rate tier can forfeit them
+        $needsEvaluation = SavingsCycleModel::forYear($year)?->interest_default_limit !== null
+            || $interestConfig?->rate_type === 'range';
+
         // Transform members and compute metrics
         $memberRows = $allMembers->map(function (User $member) use (
             $year,
@@ -127,6 +134,7 @@ class GeneratePlatformReportAction
             $monthName,
             $interestConfig,
             $interestEntriesMap,
+            $needsEvaluation,
             &$globalEligibleCount,
             &$globalForfeitedCount
         ): array {
@@ -138,15 +146,12 @@ class GeneratePlatformReportAction
 
             // Total saved across the year
             $totalSaved = '0.00';
-            $defaultedReason = null;
+            $evaluation = $needsEvaluation ? $this->calculator->evaluateMember($member, $year) : null;
+            $defaultedReason = $evaluation['forfeiture_reason'] ?? null;
 
             foreach ($months as $m) {
                 $monthContributions = $m->contributions->sum(fn ($c) => (float) $c->net_amount);
                 $totalSaved = bcadd($totalSaved, (string) $monthContributions, 2);
-
-                if ($m->status === SavingsMonthStatus::DEFAULTED && $monthContributions == 0) {
-                    $defaultedReason = $m->monthName() . ' closed with nothing saved';
-                }
             }
 
             // Month status for the selected filter month
@@ -166,6 +171,7 @@ class GeneratePlatformReportAction
                 $year,
                 $totalSaved,
                 $defaultedReason,
+                $evaluation['interest_contributions'] ?? null,
             );
             $interestLabel = $verdict['label'];
             $interestStatus = $verdict['status'];

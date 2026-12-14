@@ -59,7 +59,6 @@ class PayoutDisbursementTest extends TestCase
             'rate' => 10.00,
             'rounding' => 'naira',
             'applies_to' => 'all',
-            'proportional_basis' => true,
             'status' => $status,
             'created_by_id' => $maker->id,
         ]);

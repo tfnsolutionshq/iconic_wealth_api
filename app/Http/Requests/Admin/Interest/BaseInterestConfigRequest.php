@@ -34,7 +34,6 @@ abstract class BaseInterestConfigRequest extends FormRequest
             'applies_to'           => [$presence, 'in:all,selected'],
             'member_ids'           => ['required_if:applies_to,selected', 'array', 'min:1'],
             'member_ids.*'         => ['uuid', 'exists:users,id'],
-            'proportional_basis'   => [$presence, 'boolean'],
         ];
     }
 }

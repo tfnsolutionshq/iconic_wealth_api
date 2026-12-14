@@ -13,6 +13,7 @@ use App\Mail\SystemNotificationMail;
 use App\Models\InterestConfig;
 use App\Models\NotificationSetting;
 use App\Models\SavingsContribution;
+use App\Models\SavingsCycle;
 use App\Models\SavingsMonth;
 use App\Models\User;
 use App\Support\Permissions;
@@ -33,6 +34,15 @@ class InterestConfigTest extends TestCase
         parent::setUp();
 
         $this->seed(RolePermissionSeeder::class);
+
+        SavingsCycle::query()->create([
+            'year' => 2026,
+            'minimum_per_payment' => '10000.00',
+            'platform_charge_per_payment' => '0.00',
+            'mid_year_cutoff_month' => 'September',
+            'payout_date' => '2026-12-14',
+            'interest_default_limit' => 1,
+        ]);
     }
 
     private function superAdmin(): User
@@ -81,7 +91,6 @@ class InterestConfigTest extends TestCase
             'rate' => 5.00,
             'rounding' => 'naira',
             'applies_to' => 'all',
-            'proportional_basis' => true,
         ])->assertCreated();
 
         $response->assertJsonPath('data.applies_to', 'all');
@@ -102,7 +111,6 @@ class InterestConfigTest extends TestCase
             'rate' => 5.00,
             'rounding' => 'naira',
             'applies_to' => 'selected',
-            'proportional_basis' => true,
         ])->assertStatus(422);
 
         $response->assertJsonValidationErrors(['member_ids']);
@@ -123,7 +131,6 @@ class InterestConfigTest extends TestCase
             'rounding' => 'naira',
             'applies_to' => 'selected',
             'member_ids' => [$member1->id, $member2->id],
-            'proportional_basis' => true,
         ])->assertCreated();
 
         $response->assertJsonPath('data.applies_to', 'selected');
@@ -155,7 +162,6 @@ class InterestConfigTest extends TestCase
             'rounding' => 'naira',
             'applies_to' => 'selected',
             'member_ids' => [$member1->id, $member2->id],
-            'proportional_basis' => true,
         ])->assertCreated();
 
         $configId = $createResponse->json('data.id');
@@ -195,7 +201,6 @@ class InterestConfigTest extends TestCase
             'rate' => 5.00,
             'rounding' => 'naira',
             'applies_to' => 'selected',
-            'proportional_basis' => true,
             'status' => InterestConfigStatus::DRAFT,
             'created_by_id' => $admin->id,
         ]);
@@ -230,7 +235,6 @@ class InterestConfigTest extends TestCase
             ],
             'rounding' => 'kobo',
             'applies_to' => 'all',
-            'proportional_basis' => true,
         ])->assertCreated();
 
         $response->assertJsonPath('data.rate_type', 'range');
@@ -260,7 +264,6 @@ class InterestConfigTest extends TestCase
             ],
             'rounding' => 'naira',
             'applies_to' => 'all',
-            'proportional_basis' => true,
         ])->assertStatus(422);
 
         $this->assertStringContainsString('Range gap detected', $response->json('message'));
@@ -283,7 +286,6 @@ class InterestConfigTest extends TestCase
             ],
             'rounding' => 'naira',
             'applies_to' => 'all',
-            'proportional_basis' => true,
         ])->assertStatus(422);
 
         $this->assertStringContainsString('Range overlap detected', $response->json('message'));
@@ -309,14 +311,13 @@ class InterestConfigTest extends TestCase
             ],
             'rounding' => 'kobo',
             'applies_to' => 'all',
-            'proportional_basis' => true,
         ])->assertCreated();
 
         $configId = $createResponse->json('data.id');
 
-        $memberTier1 = $this->createMemberWithSavings(2026, 1100); // 5% for 11 months -> 49.73
-        $memberTier2 = $this->createMemberWithSavings(2026, 1400); // 10% for 11 months -> 126.58
-        $memberTier3 = $this->createMemberWithSavings(2026, 2000); // 15% for 11 months -> 271.23
+        $memberTier1 = $this->createMemberWithSavings(2026, 1100); // 5% for 11 months -> 45.21
+        $memberTier2 = $this->createMemberWithSavings(2026, 1400); // 10% for 11 months -> 115.07
+        $memberTier3 = $this->createMemberWithSavings(2026, 2000); // 15% for 11 months -> 246.58
 
         // Run calculation
         $this->actingAs($admin)
@@ -331,15 +332,15 @@ class InterestConfigTest extends TestCase
 
         $entry1 = $entries->firstWhere('member.id', $memberTier1->id);
         $this->assertEquals(5.00, $entry1['applied_rate']);
-        $this->assertEquals(49.73, $entry1['interest_amount']);
+        $this->assertEquals(45.21, $entry1['interest_amount']);
 
         $entry2 = $entries->firstWhere('member.id', $memberTier2->id);
         $this->assertEquals(10.00, $entry2['applied_rate']);
-        $this->assertEquals(126.58, $entry2['interest_amount']);
+        $this->assertEquals(115.07, $entry2['interest_amount']);
 
         $entry3 = $entries->firstWhere('member.id', $memberTier3->id);
         $this->assertEquals(15.00, $entry3['applied_rate']);
-        $this->assertEquals(271.23, $entry3['interest_amount']);
+        $this->assertEquals(246.58, $entry3['interest_amount']);
     }
 
     public function test_config_exposes_current_stage_and_completed_stages_throughout_workflow(): void
@@ -357,7 +358,6 @@ class InterestConfigTest extends TestCase
             'rate' => 5.00,
             'rounding' => 'naira',
             'applies_to' => 'all',
-            'proportional_basis' => true,
         ])->assertCreated()
             ->assertJsonPath('data.current_stage', 'calculate')
             ->assertJsonPath('data.completed_stages', ['configure'])
@@ -436,7 +436,6 @@ class InterestConfigTest extends TestCase
             'rate'               => 5.00,
             'rounding'           => 'naira',
             'applies_to'         => 'all',
-            'proportional_basis' => true,
             'status'             => InterestConfigStatus::DRAFT,
             'created_by_id'      => $superAdmin->id,
         ]);
@@ -509,7 +508,6 @@ class InterestConfigTest extends TestCase
             'rate'               => 1.00,
             'rounding'           => 'nearest_naira',
             'applies_to'         => 'all',
-            'proportional_basis' => true,
         ])->assertCreated()->json('data.id');
 
         // Calculate summary must include eligible_contributions and late/missed breakdown
@@ -519,7 +517,7 @@ class InterestConfigTest extends TestCase
             ->assertJsonPath('data.late_forfeited', 1)
             ->assertJsonPath('data.missed_forfeited', 1)
             ->assertJsonPath('data.eligible_contributions', 685000)
-            ->assertJsonPath('data.total_interest', 6193);
+            ->assertJsonPath('data.total_interest', 5631);
 
         // Entries endpoint returns unified summary, 3-decimal eligible-only share_percent, and pagination meta
         $entriesResp = $this->actingAs($admin)
@@ -536,7 +534,7 @@ class InterestConfigTest extends TestCase
         $entries = collect($entriesResp->json('data.entries'));
         $funmi = $entries->firstWhere('member.id', $eligible1->id);
         $this->assertEquals(round(235000 / 685000 * 100, 3), $funmi['share_percent']);
-        $this->assertEquals(2125, $funmi['interest_amount']);
+        $this->assertEquals(1932, $funmi['interest_amount']);
 
         $emeka = $entries->firstWhere('member.id', $missedMember->id);
         $this->assertEquals(105000, $emeka['total_contributions']);
@@ -576,13 +574,13 @@ class InterestConfigTest extends TestCase
             ->postJson(self::INTEREST_URL."/{$configId}/entries/{$kunle['id']}/exception")
             ->assertOk()
             ->assertJsonPath('data.entry.status', 'exception')
-            ->assertJsonPath('data.entry.interest_amount', 312)
+            ->assertJsonPath('data.entry.interest_amount', 247)
             ->assertJsonPath('data.summary.eligible', 3)
             ->assertJsonPath('data.summary.forfeited', 1)
             ->assertJsonPath('data.summary.late_forfeited', 0)
             ->assertJsonPath('data.summary.missed_forfeited', 1)
             ->assertJsonPath('data.summary.eligible_contributions', 765000)
-            ->assertJsonPath('data.summary.total_interest', 6505);
+            ->assertJsonPath('data.summary.total_interest', 5878);
     }
 
     public function test_index_is_paginated_and_stage_7_notify_sends_member_notifications(): void
@@ -602,7 +600,6 @@ class InterestConfigTest extends TestCase
             'rate'               => 10.00,
             'rounding'           => 'naira',
             'applies_to'         => 'all',
-            'proportional_basis' => true,
         ])->assertCreated()->json('data.id');
 
         // Paginated index endpoint before calculation -> metrics are null
@@ -624,7 +621,7 @@ class InterestConfigTest extends TestCase
             ->assertJsonPath('data.0.eligible_members', 1)
             ->assertJsonPath('data.0.forfeited_members', 1)
             ->assertJsonPath('data.0.eligible_contributions', 100000)
-            ->assertJsonPath('data.0.total_interest', 9041);
+            ->assertJsonPath('data.0.total_interest', 8219);
         $this->actingAs($submitter)->postJson(self::INTEREST_URL."/{$configId}/submit", ['note' => 'Ready'])->assertOk();
         $this->actingAs($approver)->postJson(self::INTEREST_URL."/{$configId}/approve")->assertOk();
 
@@ -715,7 +712,6 @@ class InterestConfigTest extends TestCase
             'rounding'           => 'naira',
             'applies_to'         => 'selected',
             'member_ids'         => [$member->id],
-            'proportional_basis' => true,
         ])->assertCreated();
 
         $configId = $createResp->json('data.id');

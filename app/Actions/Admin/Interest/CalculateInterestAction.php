@@ -10,6 +10,7 @@ use App\Enums\SavingsMonthStatus;
 use App\Models\InterestConfig;
 use App\Models\InterestConfigRange;
 use App\Models\InterestEntry;
+use App\Models\SavingsCycle as SavingsCycleModel;
 use App\Models\SavingsMonth;
 use App\Models\User;
 use App\Services\AuditLogger;
@@ -47,16 +48,17 @@ final class CalculateInterestAction
             $memberRows = [];
 
             foreach ($members as $member) {
-                $eval = $this->evaluateMember($member, (int) $interestConfig->year, (bool) $interestConfig->proportional_basis);
+                $eval = $this->evaluateMember($member, (int) $interestConfig->year);
                 $isForfeited = $eval['forfeiture_reason'] !== null;
 
                 if (! $isForfeited) {
-                    $eligibleContributionsTotal = bcadd($eligibleContributionsTotal, $eval['contributions'], 2);
+                    $eligibleContributionsTotal = bcadd($eligibleContributionsTotal, $eval['interest_contributions'], 2);
                 }
 
                 $memberRows[] = [
                     'member'            => $member,
                     'contributions'     => $eval['contributions'],
+                    'interest_contributions' => $eval['interest_contributions'],
                     'amount_months'     => $eval['amount_months'],
                     'forfeiture_type'   => $eval['forfeiture_type'],
                     'forfeiture_reason' => $eval['forfeiture_reason'],
@@ -69,12 +71,12 @@ final class CalculateInterestAction
                 $isForfeited = $row['forfeiture_reason'] !== null;
 
                 $sharePercent = (! $isForfeited && bccomp($eligibleContributionsTotal, '0.00', 2) > 0)
-                    ? bcmul(bcdiv($row['contributions'], $eligibleContributionsTotal, 8), '100', 4)
+                    ? bcmul(bcdiv($row['interest_contributions'], $eligibleContributionsTotal, 8), '100', 4)
                     : '0.0000';
 
-                $appliedRate = InterestRangeHelper::resolveRateForAmount($row['contributions'], $interestConfig);
+                $appliedRate = InterestRangeHelper::resolveRateForAmount($row['interest_contributions'], $interestConfig);
 
-                $rawInterest = InterestFormula::interest($row['amount_months'], $appliedRate);
+                $rawInterest = InterestFormula::interest($row['amount_months'], $appliedRate, (int) $interestConfig->year);
 
                 $interest = $isForfeited ? '0.00' : $this->applyRounding($rawInterest, $interestConfig->rounding);
 
@@ -82,6 +84,7 @@ final class CalculateInterestAction
                     'interest_config_id'  => $interestConfig->id,
                     'member_id'           => $row['member']->id,
                     'total_contributions' => $row['contributions'],
+                    'interest_contributions' => $row['interest_contributions'],
                     'amount_months'       => $row['amount_months'],
                     'share_percent'       => $sharePercent,
                     'applied_rate'        => $appliedRate,
@@ -118,13 +121,13 @@ final class CalculateInterestAction
         $eligiblePoolTotal = '0.00';
         foreach ($entries as $entry) {
             if ($this->countsAsEligible($entry)) {
-                $eligiblePoolTotal = bcadd($eligiblePoolTotal, (string) $entry->total_contributions, 2);
+                $eligiblePoolTotal = bcadd($eligiblePoolTotal, $entry->interestBase(), 2);
             }
         }
 
         foreach ($entries as $entry) {
             $share = ($this->countsAsEligible($entry) && bccomp($eligiblePoolTotal, '0.00', 2) > 0)
-                ? bcmul(bcdiv((string) $entry->total_contributions, $eligiblePoolTotal, 8), '100', 4)
+                ? bcmul(bcdiv($entry->interestBase(), $eligiblePoolTotal, 8), '100', 4)
                 : '0.0000';
 
             if ((string) $entry->share_percent !== $share) {
@@ -211,10 +214,12 @@ final class CalculateInterestAction
 
     /**
      * Sums all confirmed contributions for the year and classifies missed vs. late forfeitures.
+     * Defaulted and late months forfeit only once their number reaches the year's
+     * default limit; a year without a limit never forfeits for them.
      *
-     * @return array{contributions: string, amount_months: string, forfeiture_type: ?string, forfeiture_reason: ?string}
+     * @return array{contributions: string, interest_contributions: string, amount_months: string, forfeiture_type: ?string, forfeiture_reason: ?string}
      */
-    public function evaluateMember(User $member, int $year, bool $proportionalBasis): array
+    public function evaluateMember(User $member, int $year): array
     {
         $months = SavingsMonth::query()
             ->where('member_id', $member->id)
@@ -226,8 +231,12 @@ final class CalculateInterestAction
         // Anything confirmed up to the moment the member first got in sync was
         // catch-up, so only payments after that can be late
         $syncedAt = $this->periods->syncedAt($member);
+        $limit = SavingsCycleModel::forYear($year)?->interest_default_limit;
+
+        $lastMonth = InterestFormula::settings($year)['interest_last_month'];
 
         $total = '0.00';
+        $interestTotal = '0.00';
         $amountMonths = '0.00';
         $missedMonths = [];
         $lateMonths = [];
@@ -240,7 +249,11 @@ final class CalculateInterestAction
             foreach ($month->contributions as $contribution) {
                 $monthSaved = bcadd($monthSaved, (string) $contribution->net_amount, 2);
 
-                $held = InterestFormula::monthsHeld((int) $month->year, (int) $month->month, $contribution->confirmed_at);
+                $held = InterestFormula::monthsHeld((int) $month->year, (int) $month->month, $contribution->confirmed_at, $lastMonth);
+                if ($held > 0) {
+                    $interestTotal = bcadd($interestTotal, (string) $contribution->net_amount, 2);
+                }
+
                 $amountMonths = bcadd($amountMonths, bcmul((string) $contribution->net_amount, (string) $held, 2), 2);
 
                 if ($syncedAt !== null
@@ -253,10 +266,6 @@ final class CalculateInterestAction
 
             $total = bcadd($total, $monthSaved, 2);
 
-            if (! $proportionalBasis) {
-                continue;
-            }
-
             if ($month->status === SavingsMonthStatus::DEFAULTED && bccomp($monthSaved, '0.00', 2) === 0) {
                 $missedMonths[] = (int) $month->month;
             } elseif ($month->status === SavingsMonthStatus::DEFAULTED || $hasLateContribution) {
@@ -264,27 +273,30 @@ final class CalculateInterestAction
             }
         }
 
-        if (! empty($missedMonths)) {
-            return [
-                'contributions'     => $total,
-                'amount_months'     => $amountMonths,
-                'forfeiture_type'   => 'missed',
-                'forfeiture_reason' => 'Missed '.$this->formatMonthList($missedMonths),
-            ];
-        }
+        if ($limit !== null && count($missedMonths) + count($lateMonths) >= $limit) {
+            $reasons = [];
 
-        if (! empty($lateMonths)) {
+            if ($missedMonths !== []) {
+                $reasons[] = 'Missed '.$this->formatMonthList($missedMonths);
+            }
+
+            if ($lateMonths !== []) {
+                $reasons[] = ($reasons === [] ? 'Paid ' : 'paid ').$this->formatMonthList($lateMonths).' after the '
+                    .SavingsCycle::deadline($year, $lateMonths[0])->format('jS');
+            }
+
             return [
                 'contributions'     => $total,
+                'interest_contributions' => $interestTotal,
                 'amount_months'     => $amountMonths,
-                'forfeiture_type'   => 'late',
-                'forfeiture_reason' => 'Paid '.$this->formatMonthList($lateMonths).' after the '
-                    .SavingsCycle::deadline($year, $lateMonths[0])->format('jS'),
+                'forfeiture_type'   => $missedMonths !== [] ? 'missed' : 'late',
+                'forfeiture_reason' => implode('; ', $reasons),
             ];
         }
 
         return [
             'contributions'     => $total,
+            'interest_contributions' => $interestTotal,
             'amount_months'     => $amountMonths,
             'forfeiture_type'   => null,
             'forfeiture_reason' => null,

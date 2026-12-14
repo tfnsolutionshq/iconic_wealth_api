@@ -18,6 +18,7 @@ class InterestEntry extends Model
         'interest_config_id',
         'member_id',
         'total_contributions',
+        'interest_contributions',
         'amount_months',
         'share_percent',
         'applied_rate',
@@ -33,6 +34,7 @@ class InterestEntry extends Model
     {
         return [
             'total_contributions' => 'decimal:2',
+            'interest_contributions' => 'decimal:2',
             'amount_months'       => 'decimal:2',
             'share_percent'       => 'decimal:4',
             'applied_rate'        => 'decimal:2',
@@ -60,5 +62,14 @@ class InterestEntry extends Model
     public function payout(): HasOne
     {
         return $this->hasOne(InterestPayout::class);
+    }
+
+    /**
+     * The savings that earn interest. Entries calculated before the last interest
+     * month existed earned on everything saved.
+     */
+    public function interestBase(): string
+    {
+        return (string) ($this->interest_contributions ?? $this->total_contributions);
     }
 }

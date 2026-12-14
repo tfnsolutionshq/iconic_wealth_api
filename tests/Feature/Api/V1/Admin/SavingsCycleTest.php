@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Api\V1\Admin;
 
+use App\Enums\InterestConfigStatus;
+use App\Models\InterestConfig;
 use App\Models\SavingsCycle;
 use App\Models\User;
 use App\Support\Roles;
@@ -149,6 +151,120 @@ class SavingsCycleTest extends TestCase
                 ->assertStatus(422)
                 ->assertJsonValidationErrors('lock_day');
         }
+    }
+
+    public function test_interest_default_limit_is_kept_when_omitted_and_cleared_with_null(): void
+    {
+        $superAdmin = $this->staffWithRole(Roles::SUPER_ADMIN);
+
+        foreach ([
+            [[], null],
+            [['interest_default_limit' => 3], 3],
+            [[], 3],
+            [['interest_default_limit' => null], null],
+        ] as [$overrides, $expected]) {
+            $this->authed($superAdmin)
+                ->postJson(self::INDEX_URL, $this->payload($overrides))
+                ->assertOk()
+                ->assertJsonPath('data.interest_default_limit', $expected);
+        }
+    }
+
+    public function test_interest_default_limit_must_be_a_number_of_saving_months(): void
+    {
+        $superAdmin = $this->staffWithRole(Roles::SUPER_ADMIN);
+
+        foreach ([0, 12, 'two'] as $invalid) {
+            $this->authed($superAdmin)
+                ->postJson(self::INDEX_URL, $this->payload(['interest_default_limit' => $invalid]))
+                ->assertStatus(422)
+                ->assertJsonValidationErrors('interest_default_limit');
+        }
+    }
+
+    public function test_changing_the_limit_drops_a_draft_calculation_but_not_a_submitted_one(): void
+    {
+        $superAdmin = $this->staffWithRole(Roles::SUPER_ADMIN);
+        $config = InterestConfig::query()->create([
+            'year' => 2027,
+            'savings_start' => '2027-01-01',
+            'savings_end' => '2027-11-30',
+            'contribution_close' => '2027-12-05',
+            'rate' => '10.00',
+            'status' => InterestConfigStatus::DRAFT,
+            'created_by_id' => $superAdmin->id,
+            'calculation_run_at' => now(),
+        ]);
+
+        $this->authed($superAdmin)
+            ->postJson(self::INDEX_URL, $this->payload(['interest_default_limit' => 2]))
+            ->assertOk();
+
+        $this->assertNull($config->fresh()->calculation_run_at);
+
+        $config->update(['status' => InterestConfigStatus::SUBMITTED]);
+
+        $this->authed($superAdmin)
+            ->postJson(self::INDEX_URL, $this->payload(['interest_default_limit' => 4]))
+            ->assertStatus(422)
+            ->assertJsonPath('success', false);
+
+        $this->assertSame(2, SavingsCycle::forYear(2027)->interest_default_limit);
+
+        // Other cycle settings can still be saved
+        $this->authed($superAdmin)
+            ->postJson(self::INDEX_URL, $this->payload(['interest_default_limit' => 2, 'lock_day' => 8]))
+            ->assertOk();
+    }
+
+    public function test_interest_day_counts_default_to_30_and_365_and_can_be_changed(): void
+    {
+        $superAdmin = $this->staffWithRole(Roles::SUPER_ADMIN);
+
+        foreach ([
+            [[], 30, 365],
+            [['interest_days_per_month' => 31, 'interest_days_per_year' => 360], 31, 360],
+            [[], 31, 360],
+            [['interest_days_per_month' => null, 'interest_days_per_year' => null], 30, 365],
+        ] as [$overrides, $perMonth, $perYear]) {
+            $this->authed($superAdmin)
+                ->postJson(self::INDEX_URL, $this->payload($overrides))
+                ->assertOk()
+                ->assertJsonPath('data.interest_days_per_month', $perMonth)
+                ->assertJsonPath('data.interest_days_per_year', $perYear);
+        }
+    }
+
+    public function test_interest_day_counts_are_restricted_to_realistic_values(): void
+    {
+        $superAdmin = $this->staffWithRole(Roles::SUPER_ADMIN);
+
+        $this->authed($superAdmin)
+            ->postJson(self::INDEX_URL, $this->payload(['interest_days_per_month' => 3, 'interest_days_per_year' => 36]))
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['interest_days_per_month', 'interest_days_per_year']);
+    }
+
+    public function test_last_interest_month_defaults_to_october_and_can_be_changed(): void
+    {
+        $superAdmin = $this->staffWithRole(Roles::SUPER_ADMIN);
+
+        foreach ([
+            [[], 10],
+            [['interest_last_month' => 9], 9],
+            [[], 9],
+            [['interest_last_month' => null], 10],
+        ] as [$overrides, $expected]) {
+            $this->authed($superAdmin)
+                ->postJson(self::INDEX_URL, $this->payload($overrides))
+                ->assertOk()
+                ->assertJsonPath('data.interest_last_month', $expected);
+        }
+
+        $this->authed($superAdmin)
+            ->postJson(self::INDEX_URL, $this->payload(['interest_last_month' => 12]))
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('interest_last_month');
     }
 
     public function test_admin_can_create_a_savings_cycle(): void

@@ -30,7 +30,9 @@ class InterestEntryResource extends JsonResource
                 'email'     => $this->member->email,
             ],
             'total_contributions' => (float) $this->total_contributions,
-            // Interest = amount_months × applied_rate% × 30 ÷ 365
+            // The savings up to the last interest month, which earn interest and pick the tier
+            'interest_contributions' => (float) $this->resource->interestBase(),
+            // Interest = amount_months × applied_rate% × interest_days_per_month ÷ interest_days_per_year
             'amount_months'       => $this->amount_months !== null ? (float) $this->amount_months : null,
             'share_percent'       => $isForfeited ? null : round((float) $this->share_percent, 3),
             'applied_rate'        => $this->applied_rate !== null ? (float) $this->applied_rate : null,

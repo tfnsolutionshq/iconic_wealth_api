@@ -26,6 +26,7 @@ final class InterestEligibilityResolver
         int $year,
         string $totalSaved,
         ?string $defaultedReason,
+        ?string $interestSavings = null,
     ): array {
         if ($config === null) {
             return [
@@ -46,7 +47,7 @@ final class InterestEligibilityResolver
             );
         }
 
-        return $this->provisional($config, $memberId, $year, $totalSaved, $defaultedReason);
+        return $this->provisional($config, $memberId, $year, $totalSaved, $defaultedReason, $interestSavings);
     }
 
     /**
@@ -62,6 +63,7 @@ final class InterestEligibilityResolver
         int $year,
         string $totalSaved,
         ?string $defaultedReason,
+        ?string $interestSavings = null,
     ): array {
         // Criteria A: Admin selected specific members (applies_to: selected)
         if ($config?->applies_to === 'selected' && ! $config->selectedMembers->contains('id', $memberId)) {
@@ -77,13 +79,13 @@ final class InterestEligibilityResolver
         if ($config?->rate_type === 'range' && $config->ranges->isNotEmpty()) {
             $lowestFrom = (string) $config->ranges->min('from_amount');
 
-            if (bccomp($totalSaved, $lowestFrom, 2) < 0) {
+            if (bccomp($interestSavings ?? $totalSaved, $lowestFrom, 2) < 0) {
                 return $this->verdict(false, 'Savings below minimum tier threshold of ₦'.number_format((float) $lowestFrom, 2));
             }
         }
 
-        // Criteria D: Proportional basis rule
-        if (($config?->proportional_basis ?? true) && $defaultedReason !== null) {
+        // Criteria D: the year's default limit was reached
+        if ($defaultedReason !== null) {
             return $this->verdict(false, $defaultedReason);
         }
 

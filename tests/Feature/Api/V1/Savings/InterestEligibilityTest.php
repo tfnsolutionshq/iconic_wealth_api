@@ -11,6 +11,7 @@ use App\Enums\SavingsMonthStatus;
 use App\Models\InterestConfig;
 use App\Models\InterestEntry;
 use App\Models\SavingsContribution;
+use App\Models\SavingsCycle;
 use App\Models\SavingsMonth;
 use App\Models\User;
 use App\Support\Roles;
@@ -86,7 +87,6 @@ class InterestEligibilityTest extends TestCase
             'rate' => 10.00,
             'rounding' => 'naira',
             'applies_to' => 'all',
-            'proportional_basis' => true,
             'status' => $status,
             'created_by_id' => $maker->id,
         ]);
@@ -117,8 +117,64 @@ class InterestEligibilityTest extends TestCase
         $this->assertEligibility($member, true, null, false);
     }
 
+    private function limitDefaultsTo(?int $limit): void
+    {
+        SavingsCycle::query()->create([
+            'year' => 2026,
+            'minimum_per_payment' => '10000.00',
+            'platform_charge_per_payment' => '0.00',
+            'mid_year_cutoff_month' => 'September',
+            'payout_date' => '2026-12-14',
+            'interest_default_limit' => $limit,
+        ]);
+    }
+
+    public function test_without_a_limit_defaults_never_forfeit_interest(): void
+    {
+        $this->limitDefaultsTo(null);
+        $member = $this->member();
+        $this->save($member, 1, '10000.00', SavingsMonthStatus::LOCKED);
+        $this->save($member, 2, null, SavingsMonthStatus::DEFAULTED);
+        $this->save($member, 3, '500.00', SavingsMonthStatus::DEFAULTED);
+
+        $this->assertEligibility($member, true, null, false);
+    }
+
+    public function test_fewer_defaults_than_the_limit_stay_eligible(): void
+    {
+        $this->limitDefaultsTo(2);
+        $member = $this->member();
+        $this->save($member, 1, '10000.00', SavingsMonthStatus::LOCKED);
+        $this->save($member, 2, null, SavingsMonthStatus::DEFAULTED);
+
+        $this->assertEligibility($member, true, null, false);
+    }
+
+    public function test_reaching_the_limit_forfeits_interest(): void
+    {
+        $this->limitDefaultsTo(2);
+        $member = $this->member();
+        $this->save($member, 1, '10000.00', SavingsMonthStatus::LOCKED);
+        $this->save($member, 2, null, SavingsMonthStatus::DEFAULTED);
+        $this->save($member, 3, null, SavingsMonthStatus::DEFAULTED);
+
+        $this->assertEligibility($member, false, 'Missed February and March', false);
+    }
+
+    public function test_missed_and_late_months_count_towards_the_same_limit(): void
+    {
+        $this->limitDefaultsTo(2);
+        $member = $this->member();
+        $this->save($member, 1, '10000.00', SavingsMonthStatus::LOCKED);
+        $this->save($member, 2, null, SavingsMonthStatus::DEFAULTED);
+        $this->save($member, 3, '500.00', SavingsMonthStatus::DEFAULTED);
+
+        $this->assertEligibility($member, false, 'Missed February; paid March after the 5th', false);
+    }
+
     public function test_a_missed_month_forfeits_interest(): void
     {
+        $this->limitDefaultsTo(1);
         $member = $this->member();
         $this->save($member, 1, '10000.00', SavingsMonthStatus::LOCKED);
         $this->save($member, 2, null, SavingsMonthStatus::DEFAULTED);

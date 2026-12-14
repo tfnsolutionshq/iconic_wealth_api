@@ -9,6 +9,7 @@ use App\Enums\InterestPayoutStatus;
 use App\Http\Resources\Admin\PayoutBatchResource;
 use App\Models\InterestConfig;
 use App\Models\InterestConfigRange;
+use App\Models\SavingsCycle;
 use App\Models\User;
 
 /**
@@ -50,7 +51,8 @@ final class BuildInterestYearSummaryAction
                 'to_amount' => $range->to_amount === null ? null : $this->money($range->to_amount),
                 'rate' => (string) $range->rate,
             ])->values()->all(),
-            'proportional_basis' => $config->proportional_basis,
+            'interest_default_limit' => SavingsCycle::forYear((int) $config->year)?->interest_default_limit,
+            ...InterestFormula::settings((int) $config->year),
             'eligible_members' => $isCalculated ? (int) $config->eligible_entries_count : null,
             'forfeited_members' => $isCalculated ? (int) $config->forfeited_entries_count : null,
             'eligible_contributions' => $isCalculated ? $this->money($config->eligible_contributions_sum) : null,

@@ -9,6 +9,7 @@ use App\Enums\SavingsContributionStatus;
 use App\Enums\SavingsMonthStatus;
 use App\Models\InterestConfig;
 use App\Models\SavingsContribution;
+use App\Models\SavingsCycle;
 use App\Models\SavingsMonth;
 use App\Models\User;
 use App\Support\Permissions;
@@ -56,7 +57,6 @@ class ReportTest extends TestCase
             'rate' => 5.00,
             'rounding' => 'naira',
             'applies_to' => 'all',
-            'proportional_basis' => true,
             'status' => InterestConfigStatus::DRAFT,
             'created_by_id' => $admin->id,
         ]);
@@ -75,6 +75,56 @@ class ReportTest extends TestCase
         $this->actingAs($staff)
             ->getJson(self::REPORTS_URL)
             ->assertForbidden();
+    }
+
+    public function test_report_eligibility_follows_the_default_limit(): void
+    {
+        $admin = $this->adminWithPermission();
+        $this->createInterestConfig(2026, $admin);
+        $cycle = SavingsCycle::query()->create([
+            'year' => 2026,
+            'minimum_per_payment' => '10000.00',
+            'platform_charge_per_payment' => '0.00',
+            'mid_year_cutoff_month' => 'September',
+            'payout_date' => '2026-12-14',
+            'interest_default_limit' => null,
+        ]);
+
+        $member = User::factory()->member()->create();
+        $month = SavingsMonth::create([
+            'member_id' => $member->id,
+            'year' => 2026,
+            'month' => 1,
+            'status' => SavingsMonthStatus::LOCKED,
+        ]);
+        SavingsContribution::create([
+            'savings_month_id' => $month->id,
+            'member_id' => $member->id,
+            'reference' => 'REF-LIMIT-1',
+            'channel' => 'bank_transfer',
+            'amount' => 10000,
+            'platform_charge' => 0,
+            'net_amount' => 10000,
+            'status' => SavingsContributionStatus::CONFIRMED,
+        ]);
+        SavingsMonth::create([
+            'member_id' => $member->id,
+            'year' => 2026,
+            'month' => 2,
+            'status' => SavingsMonthStatus::DEFAULTED,
+        ]);
+
+        $this->actingAs($admin)
+            ->getJson(self::REPORTS_URL.'?year=2026')
+            ->assertOk()
+            ->assertJsonPath('data.summary.interest_eligibility.eligible', 1);
+
+        $cycle->update(['interest_default_limit' => 1]);
+
+        $this->actingAs($admin)
+            ->getJson(self::REPORTS_URL.'?year=2026')
+            ->assertOk()
+            ->assertJsonPath('data.summary.interest_eligibility.forfeited', 1);
     }
 
     public function test_can_retrieve_platform_report_with_summary_and_member_table(): void

@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace App\Http\Resources\Admin;
 
+use App\Actions\Admin\Interest\InterestFormula;
 use App\Enums\InterestConfigStatus;
 use App\Models\InterestConfig;
 use App\Models\InterestConfigRange;
+use App\Models\SavingsCycle;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -69,7 +71,8 @@ class InterestConfigResource extends JsonResource
                     'email'     => $m->email,
                 ])->values()->all()
                 : [],
-            'proportional_basis'     => $this->proportional_basis,
+            'interest_default_limit' => SavingsCycle::forYear((int) $this->year)?->interest_default_limit,
+            ...InterestFormula::settings((int) $this->year),
             'status'                 => $this->status->value,
             'status_label'           => $this->status->label(),
             'eligible_members'       => $eligibleMembers,

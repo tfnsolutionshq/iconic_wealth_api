@@ -522,7 +522,6 @@ class CatchUpSavingsTest extends TestCase
             'rate' => 10.00,
             'rounding' => 'naira',
             'applies_to' => 'all',
-            'proportional_basis' => true,
             'status' => InterestConfigStatus::APPROVED,
             'created_by_id' => $member->id,
         ]);

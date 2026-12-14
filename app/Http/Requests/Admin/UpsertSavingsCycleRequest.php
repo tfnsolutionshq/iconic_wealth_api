@@ -29,6 +29,13 @@ class UpsertSavingsCycleRequest extends FormRequest
             'payout_date'                 => ['required', 'date'],
             // Capped at 28 so the day exists in every month
             'lock_day'                    => ['sometimes', 'integer', 'between:1,28'],
+            // Null means no number of defaulted months forfeits interest
+            'interest_default_limit'      => ['sometimes', 'nullable', 'integer', 'between:1,11'],
+            // Interest day counts; null restores 30 and 365. Narrow ranges stop a typo changing payouts
+            'interest_days_per_month'     => ['sometimes', 'nullable', 'integer', 'between:28,31'],
+            'interest_days_per_year'      => ['sometimes', 'nullable', 'integer', 'between:360,366'],
+            // The last saving month that earns interest; null restores October
+            'interest_last_month'         => ['sometimes', 'nullable', 'integer', 'between:1,11'],
         ];
     }
 

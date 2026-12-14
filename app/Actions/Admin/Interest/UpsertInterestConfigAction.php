@@ -99,7 +99,6 @@ final class UpsertInterestConfigAction
             'rate',
             'rounding',
             'applies_to',
-            'proportional_basis',
         ])) > 0 || $hasRanges;
 
         DB::transaction(function () use (

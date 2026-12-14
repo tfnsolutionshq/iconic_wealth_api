@@ -14,6 +14,7 @@ use App\Models\InterestConfigRange;
 use App\Models\InterestEntry;
 use App\Models\SavingsContribution;
 use App\Models\SavingsMonth;
+use App\Models\SavingsCycle;
 use App\Models\User;
 use App\Support\Roles;
 use Database\Seeders\RolePermissionSeeder;
@@ -51,7 +52,6 @@ class InterestFormulaTest extends TestCase
             'rate' => 12,
             'rounding' => 'kobo',
             'applies_to' => 'all',
-            'proportional_basis' => false,
             'status' => InterestConfigStatus::DRAFT,
             'created_by_id' => $creator->id,
         ]);
@@ -90,16 +90,19 @@ class InterestFormulaTest extends TestCase
     {
         $months = fn (int $month, string $paidAt): int => InterestFormula::monthsHeld(2026, $month, Carbon::parse($paidAt));
 
-        $this->assertSame(11, $months(1, '2026-01-10'));
+        $this->assertSame(10, $months(1, '2026-01-10'));
         // On time although the deadline falls in the next month
-        $this->assertSame(11, $months(1, '2026-02-05 22:00'));
-        $this->assertSame(1, $months(11, '2026-12-03'));
+        $this->assertSame(10, $months(1, '2026-02-05 22:00'));
+        $this->assertSame(1, $months(10, '2026-11-03'));
+        // November is past the last interest month
+        $this->assertSame(0, $months(11, '2026-12-03'));
+        $this->assertSame(0, $months(10, '2026-11-10'));
         // Late or catch-up: from when the money arrived
-        $this->assertSame(10, $months(1, '2026-02-06'));
-        $this->assertSame(3, $months(1, '2026-09-15'));
+        $this->assertSame(9, $months(1, '2026-02-06'));
+        $this->assertSame(2, $months(1, '2026-09-15'));
         $this->assertSame(0, $months(1, '2026-12-01'));
         $this->assertSame(0, $months(10, '2027-01-02'));
-        $this->assertSame(11, InterestFormula::monthsHeld(2026, 1, null));
+        $this->assertSame(10, InterestFormula::monthsHeld(2026, 1, null));
     }
 
     public function test_each_monthly_payment_earns_for_the_months_it_is_held(): void
@@ -112,10 +115,11 @@ class InterestFormulaTest extends TestCase
 
         $entry = $this->interestFor($member, $this->config($this->superAdmin()));
 
-        // 100,000 × (11 + 10 + … + 1) × 12% × 30 ÷ 365
+        // 100,000 × (10 + 9 + … + 1) × 12% × 30 ÷ 365; November is saved but earns nothing
         $this->assertSame('1100000.00', $entry->total_contributions);
-        $this->assertSame('6600000.00', $entry->amount_months);
-        $this->assertSame('65095.89', $entry->interest_amount);
+        $this->assertSame('1000000.00', $entry->interest_contributions);
+        $this->assertSame('5500000.00', $entry->amount_months);
+        $this->assertSame('54246.58', $entry->interest_amount);
     }
 
     public function test_catch_up_money_earns_only_from_when_it_was_paid(): void
@@ -125,8 +129,47 @@ class InterestFormulaTest extends TestCase
 
         $entry = $this->interestFor($member, $this->config($this->superAdmin()));
 
-        // Three months: September, October and November
-        $this->assertSame('2958.90', $entry->interest_amount);
+        // Two months: September and October
+        $this->assertSame('1972.60', $entry->interest_amount);
+    }
+
+    public function test_a_bulk_november_payment_earns_nothing_and_does_not_raise_the_tier(): void
+    {
+        $member = User::factory()->member()->create();
+        $this->pay($member, 1, '100000', '2026-01-10 10:00:00');
+        $this->pay($member, 11, '900000', '2026-11-10 10:00:00');
+
+        $config = $this->config($this->superAdmin(), ['rate_type' => 'range', 'rate' => null]);
+
+        foreach ([[1000, 200000, 5], [200001, 2000000, 20]] as [$from, $to, $rate]) {
+            InterestConfigRange::create(['interest_config_id' => $config->id, 'from_amount' => $from, 'to_amount' => $to, 'rate' => $rate]);
+        }
+
+        $entry = $this->interestFor($member, $config);
+
+        // All of it is paid back, but only January's 100,000 earns, at its own tier
+        $this->assertSame('1000000.00', $entry->total_contributions);
+        $this->assertSame('100000.00', $entry->interest_contributions);
+        $this->assertSame('5.00', $entry->applied_rate);
+        $this->assertSame('4109.59', $entry->interest_amount);
+    }
+
+    public function test_the_admin_can_move_the_last_interest_month(): void
+    {
+        SavingsCycle::query()->create([
+            'year' => 2026,
+            'minimum_per_payment' => '10000.00',
+            'platform_charge_per_payment' => '0.00',
+            'mid_year_cutoff_month' => 'September',
+            'payout_date' => '2026-12-14',
+            'interest_last_month' => 11,
+        ]);
+        $member = User::factory()->member()->create();
+        $this->pay($member, 11, '100000', '2026-11-10 10:00:00');
+
+        $entry = $this->interestFor($member, $this->config($this->superAdmin()));
+
+        $this->assertSame('986.30', $entry->interest_amount);
     }
 
     public function test_an_amount_between_two_tiers_belongs_to_the_lower_one(): void
@@ -166,5 +209,22 @@ class InterestFormulaTest extends TestCase
 
         $this->assertStringContainsString('previous interest formula', $response->json('message'));
         $this->assertSame(InterestConfigStatus::SUBMITTED, $config->fresh()->status);
+    }
+
+    public function test_interest_uses_the_day_counts_set_for_the_year(): void
+    {
+        // No cycle for the year: 30 days a month over 365
+        $this->assertSame('9041.0958904109', InterestFormula::interest('1100000', '10', 2026));
+
+        SavingsCycle::query()->updateOrCreate(['year' => 2026], [
+            'minimum_per_payment' => '10000.00',
+            'platform_charge_per_payment' => '0.00',
+            'mid_year_cutoff_month' => 'September',
+            'payout_date' => '2026-12-14',
+            'interest_days_per_month' => 30,
+            'interest_days_per_year' => 360,
+        ]);
+
+        $this->assertSame('9166.6666666666', InterestFormula::interest('1100000', '10', 2026));
     }
 }

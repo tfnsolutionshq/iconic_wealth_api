@@ -24,6 +24,10 @@ class SavingsCycle extends Model
         'platform_charge_per_payment',
         'mid_year_cutoff_month',
         'lock_day',
+        'interest_default_limit',
+        'interest_days_per_month',
+        'interest_days_per_year',
+        'interest_last_month',
         'payout_date',
         'created_by_id',
         'updated_by_id',
@@ -39,6 +43,10 @@ class SavingsCycle extends Model
             'minimum_per_payment'         => 'decimal:2',
             'platform_charge_per_payment' => 'decimal:2',
             'lock_day'                    => 'integer',
+            'interest_default_limit'      => 'integer',
+            'interest_days_per_month'     => 'integer',
+            'interest_days_per_year'      => 'integer',
+            'interest_last_month'         => 'integer',
             'payout_date'                 => 'date:Y-m-d',
         ];
     }

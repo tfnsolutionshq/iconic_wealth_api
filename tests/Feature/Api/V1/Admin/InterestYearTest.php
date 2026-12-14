@@ -111,7 +111,7 @@ class InterestYearTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.year', 2025)
             ->assertJsonPath('data.rate', '10.00')
-            ->assertJsonPath('data.proportional_basis', true)
+            ->assertJsonPath('data.interest_default_limit', null)
             ->assertJsonPath('data.eligible_members', 3)
             ->assertJsonPath('data.forfeited_members', 1)
             ->assertJsonPath('data.eligible_contributions', '870000.00')
