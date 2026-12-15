@@ -41,6 +41,11 @@ class UpsertSavingsCycleRequest extends FormRequest
 
     protected function prepareForValidation(): void
     {
+        // An admin who types 0 means "no limit", which is stored as null
+        if (in_array($this->input('interest_default_limit'), [0, '0'], true)) {
+            $this->merge(['interest_default_limit' => null]);
+        }
+
         if (is_string($this->mid_year_cutoff_month)) {
             $this->merge([
                 'mid_year_cutoff_month' => ucfirst(strtolower(trim($this->mid_year_cutoff_month))),

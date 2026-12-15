@@ -16,6 +16,7 @@ use App\Http\Controllers\Api\V1\Admin\TestimonialController;
 use App\Http\Controllers\Api\V1\Public\TestimonialController as PublicTestimonialController;
 use App\Http\Controllers\Api\V1\Admin\RoleController;
 use App\Http\Controllers\Api\V1\Admin\RolePermissionController;
+use App\Http\Controllers\Api\V1\Admin\ContributionExtremesController;
 use App\Http\Controllers\Api\V1\Admin\SavingsCycleController;
 use App\Http\Controllers\Api\V1\Admin\SavingsDashboardController;
 use App\Http\Controllers\Api\V1\Admin\TransactionController;
@@ -185,6 +186,7 @@ Route::prefix('v1')->group(function (): void {
             });
             Route::get('reports', [ReportController::class, 'index'])->name('admin.reports.index');
             Route::get('savings-dashboard', [SavingsDashboardController::class, 'index'])->name('admin.savings-dashboard');
+            Route::get('savings/contribution-extremes', [ContributionExtremesController::class, 'index'])->name('admin.savings.contribution-extremes');
             Route::get('transactions', [TransactionController::class, 'index'])->name('admin.transactions.index');
             Route::get('audit-logs', [AuditLogController::class, 'index'])->name('admin.audit-logs.index');
             Route::get('audit', [AuditLogController::class, 'index'])->name('admin.audit.index');

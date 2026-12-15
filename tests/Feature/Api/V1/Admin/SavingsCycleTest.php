@@ -162,6 +162,11 @@ class SavingsCycleTest extends TestCase
             [['interest_default_limit' => 3], 3],
             [[], 3],
             [['interest_default_limit' => null], null],
+            [['interest_default_limit' => 2], 2],
+            // 0 is read as "no limit"
+            [['interest_default_limit' => 0], null],
+            [['interest_default_limit' => 2], 2],
+            [['interest_default_limit' => '0'], null],
         ] as [$overrides, $expected]) {
             $this->authed($superAdmin)
                 ->postJson(self::INDEX_URL, $this->payload($overrides))
@@ -174,7 +179,7 @@ class SavingsCycleTest extends TestCase
     {
         $superAdmin = $this->staffWithRole(Roles::SUPER_ADMIN);
 
-        foreach ([0, 12, 'two'] as $invalid) {
+        foreach ([-1, 12, 'two'] as $invalid) {
             $this->authed($superAdmin)
                 ->postJson(self::INDEX_URL, $this->payload(['interest_default_limit' => $invalid]))
                 ->assertStatus(422)
