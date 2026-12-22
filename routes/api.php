@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Http\Controllers\Api\V1\Admin\AuditLogController;
+use App\Http\Controllers\Api\V1\Admin\ContactSubmissionController;
 use App\Http\Controllers\Api\V1\Admin\BankTransferController as AdminBankTransferController;
 use App\Http\Controllers\Api\V1\Savings\BankTransferController;
 use App\Http\Controllers\Api\V1\Admin\BankController;
@@ -13,6 +14,7 @@ use App\Http\Controllers\Api\V1\Admin\DashboardController;
 use App\Http\Controllers\Api\V1\Admin\ReferralDashboardController;
 use App\Http\Controllers\Api\V1\Admin\ReportController;
 use App\Http\Controllers\Api\V1\Admin\TestimonialController;
+use App\Http\Controllers\Api\V1\Public\ContactFormController;
 use App\Http\Controllers\Api\V1\Public\TestimonialController as PublicTestimonialController;
 use App\Http\Controllers\Api\V1\Admin\RoleController;
 use App\Http\Controllers\Api\V1\Admin\RolePermissionController;
@@ -161,6 +163,7 @@ Route::prefix('v1')->group(function (): void {
     });
 
     Route::get('testimonials', [PublicTestimonialController::class, 'index'])->name('testimonials.index');
+    Route::post('contact', [ContactFormController::class, 'store'])->middleware('throttle:5,1')->name('contact.store');
 
     Route::post('webhooks/paystack', PaystackWebhookController::class)
         ->middleware('paystack.signature')
@@ -304,6 +307,11 @@ Route::prefix('v1')->group(function (): void {
             Route::prefix('payouts')->group(function (): void {
                 Route::get('/', [InterestPayoutController::class, 'batches'])->name('admin.payouts.index');
                 Route::get('items', [InterestPayoutController::class, 'allPayouts'])->name('admin.payouts.items');
+            });
+
+            Route::prefix('contact-submissions')->group(function (): void {
+                Route::get('/', [ContactSubmissionController::class, 'index'])->name('admin.contact-submissions.index');
+                Route::get('{contactSubmission}', [ContactSubmissionController::class, 'show'])->name('admin.contact-submissions.show');
             });
 
             Route::prefix('interest')->group(function (): void {
