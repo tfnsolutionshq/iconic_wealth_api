@@ -17,6 +17,7 @@ use App\DataTransferObjects\Auth\RejectMemberData;
 use App\DataTransferObjects\Auth\SuspendUserData;
 use App\Enums\SavingsContributionStatus;
 use App\Enums\SavingsMonthStatus;
+use App\Enums\UserStatus;
 use App\Enums\UserType;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\ApproveMemberRequest;
@@ -37,6 +38,7 @@ use App\Models\PayoutBankAccount;
 use App\Models\User;
 use App\Services\AuditLogger;
 use App\Support\Permissions;
+use App\Support\Roles;
 use App\Traits\ApiResponse;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -346,6 +348,63 @@ class MemberController extends Controller
     private function userResource(User $user): MemberResource|StaffResource
     {
         return $user->isStaff() ? new StaffResource($user) : new MemberResource($user);
+    }
+
+    public function pendingVerifications(ListMembersRequest $request): JsonResponse
+    {
+        abort_unless($request->user()?->hasRole(Roles::SUPER_ADMIN), Response::HTTP_FORBIDDEN, 'Only a super administrator can view pending verifications.');
+
+        $validated = $request->validated();
+
+        $members = User::query()
+            ->members()
+            ->where('status', UserStatus::PENDING_EMAIL_VERIFICATION)
+            ->when(isset($validated['search']), function (Builder $query) use ($validated): void {
+                $like = '%'.trim((string) $validated['search']).'%';
+                $query->where(fn (Builder $q) => $q
+                    ->where('first_name', 'like', $like)
+                    ->orWhere('last_name', 'like', $like)
+                    ->orWhere('email', 'like', $like)
+                );
+            })
+            ->latest()
+            ->paginate((int) ($validated['per_page'] ?? 15));
+
+        return $this->successResponse(
+            data: MemberResource::collection($members->items())->resolve(),
+            message: 'Pending verifications retrieved successfully.',
+            meta: [
+                'current_page' => $members->currentPage(),
+                'per_page'     => $members->perPage(),
+                'last_page'    => $members->lastPage(),
+                'total'        => $members->total(),
+            ]
+        );
+    }
+
+    public function destroyUnverified(User $member, AuditLogger $auditLogger): JsonResponse
+    {
+        /** @var User $actor */
+        $actor = request()->user();
+
+        abort_unless($actor->hasRole(Roles::SUPER_ADMIN), Response::HTTP_FORBIDDEN, 'Only a super administrator can delete unverified users.');
+        $this->ensureMember($member);
+        abort_unless(
+            $member->status === UserStatus::PENDING_EMAIL_VERIFICATION,
+            Response::HTTP_UNPROCESSABLE_ENTITY,
+            'Only users pending email verification can be deleted this way.'
+        );
+
+        $auditLogger->log($actor, 'member.unverified.deleted', $member, [
+            'email'  => $member->email,
+            'name'   => $member->full_name,
+            'reason' => 'Deleted by super admin to allow re-registration.',
+        ]);
+
+        $member->verificationCodes()->delete();
+        $member->delete();
+
+        return $this->successResponse(message: 'Unverified user deleted. They can now re-register with the same email.');
     }
 
     private function ensureMember(User $member): void

@@ -246,8 +246,10 @@ Route::prefix('v1')->group(function (): void {
 
             Route::get('members', [MemberController::class, 'index'])->name('admin.members.index');
             Route::post('members', [MemberController::class, 'store'])->name('admin.members.store');
+            Route::get('members/pending-verifications', [MemberController::class, 'pendingVerifications'])->name('admin.members.pending-verifications');
             Route::get('members/{member}', [MemberController::class, 'show'])->name('admin.members.show');
             Route::patch('members/{member}', [MemberController::class, 'update'])->name('admin.members.update');
+            Route::delete('members/{member}/unverified', [MemberController::class, 'destroyUnverified'])->name('admin.members.destroy-unverified');
             Route::post('members/{member}/credentials', [MemberController::class, 'sendCredentials'])
                 ->middleware('throttle:6,1')
                 ->name('admin.members.credentials');
