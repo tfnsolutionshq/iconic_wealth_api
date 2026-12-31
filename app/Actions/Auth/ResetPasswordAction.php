@@ -10,6 +10,7 @@ use App\Models\User;
 use App\Services\AuditLogger;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Password;
+use Symfony\Component\HttpFoundation\Response;
 
 final class ResetPasswordAction
 {
@@ -38,6 +39,12 @@ final class ResetPasswordAction
 
     private function resetUserPassword(User $user, string $password): void
     {
+        abort_unless(
+            $user->isActive(),
+            Response::HTTP_FORBIDDEN,
+            'Your account is not active. Please contact support.'
+        );
+
         DB::transaction(function () use ($user, $password): void {
             $user->forceFill(['password' => $password])->save();
 

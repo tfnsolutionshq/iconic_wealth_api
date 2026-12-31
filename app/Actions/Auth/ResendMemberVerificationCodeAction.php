@@ -29,7 +29,10 @@ final class ResendMemberVerificationCodeAction
         $user = User::query()
             ->members()
             ->where('email', $email)
-            ->where('status', UserStatus::PENDING_EMAIL_VERIFICATION->value)
+            ->whereIn('status', [
+                UserStatus::PENDING_EMAIL_VERIFICATION->value,
+                UserStatus::PENDING_PROFILE_COMPLETION->value,
+            ])
             ->first();
 
         if ($user === null) {

@@ -27,7 +27,10 @@ final class VerifyMemberEmailAction
         $user = User::query()
             ->members()
             ->where('email', $email)
-            ->where('status', UserStatus::PENDING_EMAIL_VERIFICATION->value)
+            ->whereIn('status', [
+                UserStatus::PENDING_EMAIL_VERIFICATION->value,
+                UserStatus::PENDING_PROFILE_COMPLETION->value,
+            ])
             ->first();
 
         if ($user === null) {
@@ -38,7 +41,7 @@ final class VerifyMemberEmailAction
 
         return DB::transaction(function () use ($user): array {
             $user->forceFill([
-                'email_verified_at' => now(),
+                'email_verified_at' => $user->email_verified_at ?? now(),
                 'status' => UserStatus::PENDING_PROFILE_COMPLETION,
             ])->save();
 
