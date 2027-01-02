@@ -355,10 +355,20 @@ class MemberController extends Controller
         abort_unless($request->user()?->hasRole(Roles::SUPER_ADMIN), Response::HTTP_FORBIDDEN, 'Only a super administrator can view pending verifications.');
 
         $validated = $request->validated();
+        $status = $validated['status'] ?? null;
+
+        $allowedStatuses = [
+            UserStatus::PENDING_EMAIL_VERIFICATION->value,
+            UserStatus::PENDING_PROFILE_COMPLETION->value,
+        ];
 
         $members = User::query()
             ->members()
-            ->where('status', UserStatus::PENDING_EMAIL_VERIFICATION)
+            ->when(
+                $status !== null && in_array($status, $allowedStatuses, true),
+                fn (Builder $q): Builder => $q->where('status', $status),
+                fn (Builder $q): Builder => $q->whereIn('status', $allowedStatuses),
+            )
             ->when(isset($validated['search']), function (Builder $query) use ($validated): void {
                 $like = '%'.trim((string) $validated['search']).'%';
                 $query->where(fn (Builder $q) => $q
@@ -390,21 +400,25 @@ class MemberController extends Controller
         abort_unless($actor->hasRole(Roles::SUPER_ADMIN), Response::HTTP_FORBIDDEN, 'Only a super administrator can delete unverified users.');
         $this->ensureMember($member);
         abort_unless(
-            $member->status === UserStatus::PENDING_EMAIL_VERIFICATION,
+            in_array($member->status, [
+                UserStatus::PENDING_EMAIL_VERIFICATION,
+                UserStatus::PENDING_PROFILE_COMPLETION,
+            ], true),
             Response::HTTP_UNPROCESSABLE_ENTITY,
-            'Only users pending email verification can be deleted this way.'
+            'Only users pending email verification or profile completion can be deleted this way.'
         );
 
         $auditLogger->log($actor, 'member.unverified.deleted', $member, [
             'email'  => $member->email,
             'name'   => $member->full_name,
+            'status' => $member->status->value,
             'reason' => 'Deleted by super admin to allow re-registration.',
         ]);
 
         $member->verificationCodes()->delete();
         $member->delete();
 
-        return $this->successResponse(message: 'Unverified user deleted. They can now re-register with the same email.');
+        return $this->successResponse(message: 'User deleted. They can now re-register with the same email.');
     }
 
     private function ensureMember(User $member): void
